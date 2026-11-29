@@ -1,0 +1,36 @@
+name: PR Agent - OpenCode Go
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+jobs:
+  pr_agent:
+    if: >-
+      github.event.pull_request.user.login == 'SneachChea'
+      && !github.event.pull_request.draft
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+
+    steps:
+      - name: PR Agent
+        uses: The-PR-Agent/pr-agent@main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+
+          config.model: "opencode_go/deepseek"
+          config.fallback_models: '[]'
+          config.output_run_details: "true"
+
+          litellm.add_session_id_to_requests: "true"
+
+          github_action_config.auto_review: "true"
+          github_action_config.auto_describe: "false"
+          github_action_config.auto_improve: "true"
