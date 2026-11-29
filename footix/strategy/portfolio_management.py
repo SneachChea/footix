@@ -5,8 +5,6 @@ from typing import Any, Mapping
 
 import numpy as np
 import torch
-from scipy.optimize import Bounds, NonlinearConstraint, minimize
-from scipy.stats import norm
 from torch import Tensor
 from tqdm.auto import tqdm
 
@@ -31,34 +29,6 @@ class PortfolioScenarios:
     bet_keys: tuple[tuple[str, str], ...]
 
 
-def stack_bets(bets: list[Bet]) -> tuple[np.ndarray, np.ndarray]:
-    """Computes the mean and standard deviation of the edges for a list of bets.
-
-    Args:
-        bets (list[Bet]): A list of Bet objects, where each Bet contains attributes
-                          `edge_mean` (float) and `edge_std` (float or None).
-
-    Returns:
-        tuple[np.ndarray, np.ndarray]: A tuple containing two numpy arrays:
-                                       - The first array contains the mean edge values.
-                                          - The second array contains risk values.
-
-                                        Missing values use Bernoulli P&L risk.
-
-    """
-    mu = np.array([b.edge_mean for b in bets], dtype=float)
-    sigma = np.array(
-        [
-            b.edge_std
-            if b.edge_std is not None
-            else b.odds * np.sqrt(b.prob_mean * (1.0 - b.prob_mean))
-            for b in bets
-        ],
-        dtype=float,
-    )
-    return mu, sigma
-
-
 def stack_markowitz(bets: list[Bet]) -> tuple[np.ndarray, np.ndarray]:
     """Computes the mean and standard deviation of the bet (and not from the model)
 
@@ -78,91 +48,6 @@ def stack_markowitz(bets: list[Bet]) -> tuple[np.ndarray, np.ndarray]:
 def optimise_portfolio(
     list_bets: list[Bet],
     bankroll: float,
-    max_fraction: float = 0.30,
-    alpha: float = 0.05,
-    gamma: float | None = None,
-):
-    """Optimizes bet stakes using SciPy's constrained optimization to maximize return with risk
-    control.
-
-    This function uses classical constrained optimization to find the optimal stake allocation
-    that maximizes expected value while maintaining risk constraints. It incorporates Shannon
-    entropy to encourage diversification.
-
-    Args:
-        list_bets (list[Bet]): List of bets to optimize. Each Bet must have edge_mean and edge_std.
-        bankroll (float): Total available funds for betting.
-        max_fraction (float, optional): Maximum fraction of bankroll to stake. Defaults to 0.30.
-        alpha (float, optional): Risk threshold for chance constraint (probability of loss).
-            Defaults to 0.05.
-        gamma (float | None, optional): Entropy bonus weight.
-            If None, defaults to 0.9 * stake_cap.
-            Controls diversification strength.
-
-    Returns:
-        list[Bet]: Input bets with optimized stakes set in their stake attribute.
-
-    Raises:
-        RuntimeError: If the optimization fails to converge to a valid solution.
-
-    Notes:
-        - Uses trust-region constrained optimization from SciPy
-        - Enforces two main constraints:
-            1. Total stakes ≤ max_fraction * bankroll
-            2. P(portfolio loss) ≤ alpha via chance constraint
-
-    """
-    mu, sigma = stack_bets(list_bets)
-    n = mu.size
-
-    stake_cap = bankroll * max_fraction
-    z_alpha = norm.ppf(1.0 - alpha)
-    if gamma is None:
-        gamma = 0.9 * stake_cap  # 2 % of cash-at-risk
-
-    # ── objective with entropy bonus ───────────────────────────────────────
-    def objective(stakes: np.ndarray) -> float:
-        ev = np.dot(mu, stakes)
-        S = np.sum(stakes) + 1e-12
-        p = stakes / S
-        H = -np.sum(p * np.log(p + 1e-12))
-        return -(ev + gamma * H)
-
-    # ── cash-cap linear constraint Σ s ≤ stake_cap ────────────────────────
-    lin_constraint = {"type": "ineq", "fun": lambda s: stake_cap - np.sum(s)}
-
-    # ── chance constraint P(Return < 0) ≤ α ───────────────────────────────
-    def chance_fun(stakes):
-        mean = np.dot(mu, stakes)
-        std = np.sqrt(np.sum((sigma * stakes) ** 2))
-        return mean - z_alpha * std  # ≥ 0
-
-    chance_constraint = NonlinearConstraint(chance_fun, 0.0, np.inf)
-
-    # ── bounds and initial guess ──────────────────────────────────────────
-    bounds = Bounds(lb=np.zeros(n), ub=np.full(n, stake_cap))  # type:ignore
-    x0 = np.full(n, stake_cap / n + 1e-9)
-
-    res = minimize(
-        objective,
-        x0=x0,
-        method="trust-constr",
-        constraints=[lin_constraint, chance_constraint],
-        bounds=bounds,
-        options=dict(verbose=0),
-    )
-    if not res.success:
-        raise RuntimeError(res.message)
-
-    for b, s in zip(list_bets, res.x):
-        b.stake = float(s)
-
-    return list_bets
-
-
-def optimise_portfolio_torch(
-    list_bets: list[Bet],
-    bankroll: float,
     scenarios: PortfolioScenarios,
     max_fraction: float = 0.30,
     lr: float = 5e-2,
@@ -170,7 +55,7 @@ def optimise_portfolio_torch(
     verbose: bool = False,
     device: str = "cpu",
 ):
-    """Optimizes bet stakes using PyTorch gradient descent on scenario Kelly.
+    """Optimizes bet stakes using scenario Kelly with gradient descent.
 
     Maximizes the expected log-growth of the bankroll over joint P&L
     scenarios:

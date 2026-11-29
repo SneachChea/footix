@@ -3,7 +3,7 @@ import pytest
 
 from footix.strategy.bets import Bet
 from footix.strategy.kelly_strategies import fractional_kelly
-from footix.strategy.portfolio_management import PortfolioScenarios, optimise_portfolio_torch
+from footix.strategy.portfolio_management import PortfolioScenarios, optimise_portfolio
 
 
 def _scenarios(
@@ -20,13 +20,13 @@ def _scenarios(
 
 def test_torch_portfolio_handles_empty_input() -> None:
     scenarios = PortfolioScenarios(np.empty((0, 0)), ())
-    assert optimise_portfolio_torch([], bankroll=100.0, scenarios=scenarios) == []
+    assert optimise_portfolio([], bankroll=100.0, scenarios=scenarios) == []
 
 
 def test_torch_portfolio_respects_rounded_bankroll_cap() -> None:
     bets = [Bet("m1", "H", 2.2, 0.55), Bet("m2", "H", 2.1, 0.54)]
     scenarios = _scenarios(bets, [0.55, 0.54], np.random.default_rng(0))
-    result = optimise_portfolio_torch(
+    result = optimise_portfolio(
         bets,
         bankroll=100.0,
         scenarios=scenarios,
@@ -44,7 +44,7 @@ def test_torch_portfolio_rejects_misaligned_scenarios() -> None:
     scenarios = PortfolioScenarios(scenarios.returns, (("m1", "H"), ("m3", "A")))
 
     with pytest.raises(ValueError, match="bet_keys"):
-        optimise_portfolio_torch(bets, bankroll=100.0, scenarios=scenarios)
+        optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios)
 
 
 def test_torch_portfolio_rejects_non_finite_returns() -> None:
@@ -52,7 +52,7 @@ def test_torch_portfolio_rejects_non_finite_returns() -> None:
     scenarios = PortfolioScenarios(np.full((100, 1), np.nan), (("m1", "H"),))
 
     with pytest.raises(ValueError, match="finite"):
-        optimise_portfolio_torch(bets, bankroll=100.0, scenarios=scenarios)
+        optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios)
 
 
 def test_torch_portfolio_rejects_max_fraction_at_one() -> None:
@@ -60,7 +60,7 @@ def test_torch_portfolio_rejects_max_fraction_at_one() -> None:
     scenarios = _scenarios(bets, [0.55], np.random.default_rng(2))
 
     with pytest.raises(ValueError, match="max_fraction"):
-        optimise_portfolio_torch(bets, bankroll=100.0, scenarios=scenarios, max_fraction=1.0)
+        optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios, max_fraction=1.0)
 
 
 def test_kelly_tilts_toward_lower_variance_bet() -> None:
@@ -69,7 +69,7 @@ def test_kelly_tilts_toward_lower_variance_bet() -> None:
     low_var = Bet("m2", "H", 1.6667, 0.9)
     scenarios = _scenarios([high_var, low_var], [0.5, 0.9], np.random.default_rng(3))
 
-    result = optimise_portfolio_torch(
+    result = optimise_portfolio(
         [high_var, low_var],
         bankroll=100.0,
         scenarios=scenarios,
@@ -87,7 +87,7 @@ def test_torch_portfolio_deterministic_given_scenarios() -> None:
 
     def run() -> list[float]:
         fresh = [Bet("m1", "H", 2.2, 0.55), Bet("m2", "H", 2.1, 0.54)]
-        optimise_portfolio_torch(fresh, bankroll=100.0, scenarios=scenarios, iters=100)
+        optimise_portfolio(fresh, bankroll=100.0, scenarios=scenarios, iters=100)
         return [bet.stake for bet in fresh]
 
     assert run() == run()
