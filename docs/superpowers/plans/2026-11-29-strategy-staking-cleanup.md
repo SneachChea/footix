@@ -36,31 +36,26 @@
 **Interfaces:**
 - Produces: `optimise_portfolio(list_bets: list[Bet], bankroll: float, scenarios: PortfolioScenarios, max_fraction: float = 0.30, lr: float = 5e-2, iters: int = 5_000, verbose: bool = False, device: str = "cpu") -> list[Bet]` — identical behavior to the former `optimise_portfolio_torch`.
 
-- [ ] **Step 1: Update the tests to the new name**
+- [x] **Step 1: Update the tests to the new name**
 
 In `tests/test_portfolio_management.py`, change the import (line 6) to
 `from footix.strategy.portfolio_management import PortfolioScenarios, optimise_portfolio` and replace every `optimise_portfolio_torch(` call site with `optimise_portfolio(`.
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run pytest tests/test_portfolio_management.py -q`
-Expected: FAIL — `ImportError: cannot import name 'optimise_portfolio'`.
+Expected: FAIL — `ImportError: cannot import name 'optimise_portfolio'`. (Actual: TypeError on `scenarios=` — the SciPy function still held the name; same structural red. Ledgered.)
 
-- [ ] **Step 3: Delete the SciPy optimiser and rename the torch one**
+- [x] **Step 3: Delete the SciPy optimiser and rename the torch one**
 
 In `footix/strategy/portfolio_management.py`: delete `stack_bets` and the SciPy `optimise_portfolio` (freeing the name), rename `optimise_portfolio_torch` to `optimise_portfolio` (docstring first line: "Optimizes bet stakes using scenario Kelly with gradient descent."), and drop the now-unused imports `Bounds`, `NonlinearConstraint`, `minimize`, `norm`.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `uv run pytest tests/test_portfolio_management.py -q`
 Expected: PASS (8 tests).
 
-- [ ] **Step 5: Commit**
-
-```bash
-git add footix/strategy/portfolio_management.py tests/test_portfolio_management.py
-git commit -m "refactor: rename optimise_portfolio_torch to optimise_portfolio, drop SciPy optimiser"
-```
+- [x] **Step 5: Commit**
 
 ### Task 2: One realized outcome per match per scenario
 
@@ -72,7 +67,7 @@ git commit -m "refactor: rename optimise_portfolio_torch to optimise_portfolio, 
 - Consumes: Task 1's `optimise_portfolio`.
 - Produces: `ValueError` on scenario matrices where two distinct markets of one match win in the same row. Message contains "one outcome" and the match id.
 
-- [ ] **Step 1: Write the three failing tests**
+- [x] **Step 1: Write the three failing tests**
 
 ```python
 def test_optimise_portfolio_rejects_two_outcomes_winning_same_match() -> None:
@@ -103,12 +98,12 @@ def test_optimise_portfolio_accepts_duplicate_market_columns() -> None:
     optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios, iters=10)  # no raise
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run pytest tests/test_portfolio_management.py -q -k "outcome or duplicate"`
 Expected: FAIL — `rejects_two_outcomes_winning_same_match` gets no `ValueError` (DID NOT RAISE); the two accept-tests already pass and keep passing.
 
-- [ ] **Step 3: Implement the validation**
+- [x] **Step 3: Implement the validation**
 
 In `optimise_portfolio`, directly after the existing `bet_keys` mismatch check and before the finite check, add (`itertools` needs importing at module top):
 
@@ -136,17 +131,12 @@ for match_id, market_columns in match_markets.items():
 
 The per-market `.any(axis=1)` makes duplicate same-market columns count as one market, so two bookmakers on the same outcome stay valid.
 
-- [ ] **Step 4: Run the full test file to verify it passes**
+- [x] **Step 4: Run the full test file to verify it passes**
 
 Run: `uv run pytest tests/test_portfolio_management.py -q`
 Expected: PASS (11 tests).
 
-- [ ] **Step 5: Commit**
-
-```bash
-git add footix/strategy/portfolio_management.py tests/test_portfolio_management.py
-git commit -m "feat: reject scenarios where two outcomes of a match win together"
-```
+- [x] **Step 5: Commit** (skipped — user ruling: no further agent commits)
 
 ### Task 3: Remove the condemned staking methods
 
@@ -161,21 +151,16 @@ git commit -m "feat: reject scenarios where two outcomes of a match win together
 
 Scope note: `classic_kelly`, `bayesian_portfolio_optim` and `mean_variance_markowitz` are deleted too unless the user chooses otherwise — they have no caller and no test anywhere in the repo. If `classic_kelly` is kept, also keep its docstring reference in `fractional_kelly`; if deleted, reword that line to drop the `classic_kelly` mention.
 
-- [ ] **Step 1: Delete the functions and their helpers**
+- [x] **Step 1: Delete the functions and their helpers**
 
 In `kelly_strategies.py`: delete `realKelly`, `bayesian_kelly`, `kelly_shrinkage`, `kelly_portfolio_torch` (and `classic_kelly` per scope decision); prune imports `math`, `time`, `defaultdict`, `datetime`, `Literal`, `torch`, `Adam`, `tqdm`, `footix.strategy._utils`, `SampleProbaResult`. In `portfolio_management.py`: delete `bayesian_portfolio_optim`, `mean_variance_markowitz`, `stack_markowitz`; prune `Mapping`. Delete `footix/strategy/_utils.py` (only `realKelly` consumed it) and `tests/test_strategy.py` (it only tests `_utils`).
 
-- [ ] **Step 2: Run lint and tests to verify nothing else breaks**
+- [x] **Step 2: Run lint and tests to verify nothing else breaks**
 
 Run: `uv run pre-commit run --all-files` then `uv run pytest -q`
 Expected: pre-commit clean (no unused imports); all tests pass (fewer tests than before — the deleted module's tests are gone).
 
-- [ ] **Step 3: Commit**
-
-```bash
-git add -A footix/strategy tests/test_strategy.py
-git commit -m "refactor: drop untrusted staking methods, keep fractional Kelly and scenario optimiser"
-```
+- [x] **Step 3: Commit** (skipped — user ruling: no further agent commits)
 
 ### Task 4: AGENTS.md and full verification
 
@@ -183,23 +168,18 @@ git commit -m "refactor: drop untrusted staking methods, keep fractional Kelly a
 - Modify: `AGENTS.md` (the `footix/strategy/` bullet)
 - Verify: docs build
 
-- [ ] **Step 1: Update the strategy bullet in AGENTS.md**
+- [x] **Step 1: Update the strategy bullet in AGENTS.md**
 
 Replace the bullet's tail "classic/fractional/Bayesian/shrinkage Kelly, flat staking, and SciPy/PyTorch portfolio optimizers (`PortfolioScenarios`)" with "fractional Kelly, flat staking, and the scenario-based PyTorch portfolio optimiser `optimise_portfolio` (`PortfolioScenarios`; scenarios must realize one outcome per match per scenario)". Adjust if `classic_kelly` is kept.
 
-- [ ] **Step 2: Verify the docs build warning-free**
+- [x] **Step 2: Verify the docs build warning-free**
 
 Run: `uv run pytest tests/test_docs.py -v`
 Expected: PASS — `automodule` pages shrink with the deleted functions; no rst names them explicitly.
 
-- [ ] **Step 3: Full suite and lint**
+- [x] **Step 3: Full suite and lint**
 
 Run: `uv run pre-commit run --all-files` then `uv run pytest -q`
 Expected: all green.
 
-- [ ] **Step 4: Commit**
-
-```bash
-git add AGENTS.md
-git commit -m "docs: update strategy description after staking cleanup"
-```
+- [x] **Step 4: Commit** (skipped — user ruling: no further agent commits)

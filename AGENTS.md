@@ -53,8 +53,10 @@ on Ubuntu, plus Python 3.12 on macOS. The documentation build is covered by
     distributions, confidence and per-match errors.
 - **`footix/strategy/`** — betting domain and allocation:
   `Bet`/`OddsInput`, edge-floor and posterior-aware selection, candidate
-  diagnostics, classic/fractional/Bayesian/shrinkage Kelly, flat staking, and
-  SciPy/PyTorch portfolio optimizers (`PortfolioScenarios`).
+  diagnostics, fractional Kelly, flat staking, and the scenario-based PyTorch
+  portfolio optimiser `optimise_portfolio` (`PortfolioScenarios`; mutually
+  exclusive selections of a match, e.g. `H`/`D`/`A`, never win in the same
+  scenario).
 - **`footix/metrics/`** — `rps`, `log_loss`, `brier_score`, `accuracy`,
   `incertity`, `zscore`, posterior confidence metrics, and standings/form
   calculations.

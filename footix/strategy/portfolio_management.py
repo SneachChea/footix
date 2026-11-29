@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import itertools
+from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any, Mapping
 
 import numpy as np
 import torch
@@ -29,20 +30,13 @@ class PortfolioScenarios:
     bet_keys: tuple[tuple[str, str], ...]
 
 
-def stack_markowitz(bets: list[Bet]) -> tuple[np.ndarray, np.ndarray]:
-    """Computes the mean and standard deviation of the bet (and not from the model)
-
-    Args:
-        bets (list[Bet]): A list of Bet objects, where each Bet contains attributes
-
-    Returns:
-        tuple[np.ndarray, np.ndarray]: A tuple containing two numpy arrays:
-                                        - The first array contains the mean edge values.
-                                        - The second array contains the standard deviation
-    """
-    mu = np.array([b.edge_mean for b in bets], dtype=float)
-    sigma = np.array([b.odds**2 * b.prob_mean * (1.0 - b.prob_mean) for b in bets], dtype=float)
-    return mu, sigma
+# Selections that cannot win together on the same match: within each family,
+# one realized match outcome lets at most one member win. Selections outside
+# these families may legitimately co-win with anything.
+_EXCLUSIVE_SELECTION_FAMILIES: tuple[frozenset[str], ...] = (
+    frozenset({"H", "D", "A"}),
+    frozenset({"U2.5", "O2.5"}),
+)
 
 
 def optimise_portfolio(
@@ -54,7 +48,7 @@ def optimise_portfolio(
     iters: int = 5_000,
     verbose: bool = False,
     device: str = "cpu",
-):
+) -> list[Bet]:
     """Optimizes bet stakes using scenario Kelly with gradient descent.
 
     Maximizes the expected log-growth of the bankroll over joint P&L
@@ -70,6 +64,12 @@ def optimise_portfolio(
     The total exposure is parameterized as ``max_fraction * sigmoid(a)`` so
     the optimiser can choose to keep cash, and the per-bet weights are a
     softmax so each stake is non-negative.
+
+    Each scenario must be realizable by one outcome per selection family:
+    within the match-result family (``H``/``D``/``A``) or one totals line
+    (``U2.5``/``O2.5``), two different selections never win in the same row.
+    Selections from different families may win together (a 3-0 home win pays
+    both ``H`` and ``O2.5``).
 
     Args:
         list_bets (list[Bet]): List of bets to optimize.
@@ -116,6 +116,32 @@ def optimise_portfolio(
         raise ValueError("scenarios.bet_keys do not match the bets passed in")
     if not np.all(np.isfinite(scenarios.returns)):
         raise ValueError("scenario returns must be finite")
+
+    # One realized outcome per selection family per match: within a family,
+    # two different selections never win in the same row. Selections from
+    # different families can win together — a 3-0 home win pays both "H"
+    # and "O2.5".
+    match_markets: dict[str, dict[str, list[int]]] = defaultdict(dict)
+    for column, (match_id, market) in enumerate(scenarios.bet_keys):
+        match_markets[match_id].setdefault(market, []).append(column)
+    for match_id, market_columns in match_markets.items():
+        for family in _EXCLUSIVE_SELECTION_FAMILIES:
+            members = {market: cols for market, cols in market_columns.items() if market in family}
+            if len(members) < 2:
+                continue
+            win_masks = {
+                market: (scenarios.returns[:, cols] > 0).any(axis=1)
+                for market, cols in members.items()
+            }
+            for (market_a, wins_a), (market_b, wins_b) in itertools.combinations(
+                win_masks.items(), 2
+            ):
+                if bool(np.any(wins_a & wins_b)):
+                    raise ValueError(
+                        f"scenarios must realize one outcome per match per scenario: "
+                        f"markets {market_a!r} and {market_b!r} of match {match_id!r} "
+                        f"both win in the same scenario"
+                    )
 
     returns_t: Tensor = torch.tensor(scenarios.returns, device=device, dtype=torch.float64)
     stake_cap = bankroll * max_fraction
@@ -174,7 +200,9 @@ def optimise_portfolio(
         )
         tail_q = float(np.quantile(portfolio_returns, 0.05))
         tail_return = float(np.mean(portfolio_returns[portfolio_returns <= tail_q]))
-        print(f"\nTotal stake used: {stake_sum:.2f} ({stake_sum/bankroll*100:.1f} % of bankroll)")
+        print(
+            f"\nTotal stake used: {stake_sum:.2f} ({stake_sum / bankroll * 100:.1f} % of bankroll)"
+        )
         print(f"Mean log-growth G: {g_hat:.6f} (SE {se_g:.6f})")
         print(f"Mean return: {float(portfolio_returns.mean()):.2%}")
         print(f"P(loss): {(portfolio_returns < 0).mean():.2%}")
@@ -183,211 +211,4 @@ def optimise_portfolio(
         for b in list_bets:
             print(b)
 
-    return list_bets
-
-
-def bayesian_portfolio_optim(
-    list_bets: list[Bet],
-    edge_samples: Mapping[Any, Any],
-    bankroll: float,
-    max_fraction: float = 0.30,
-    gamma: float | None = None,
-    lr: float = 5e-2,
-    iters: int = 3_000,
-    verbose: bool = False,
-    device: str = "cpu",
-) -> list[Bet]:
-    """Optimizes bet stakes using Bayesian posterior samples of edge.
-
-    This function implements portfolio optimization by maximizing the expected
-    gain marginalized over the uncertainty in edge estimates. It uses Monte Carlo
-    samples from the posterior distribution of edge for each bet.
-
-    The optimization maximizes:
-        E_θ[Gain] = (1/K) * Σ_k Σ_i edge_i^(k) * s_i
-
-    where edge_i^(k) is the k-th posterior sample of edge for bet i.
-
-    Args:
-        list_bets: List of bets to optimize. Each Bet must have a match_id and market.
-        edge_samples: Dictionary mapping (match_id, market) tuple or match_id to
-            numpy arrays of posterior edge samples. Shape: (n_samples,) for each bet.
-        bankroll: Total available funds for betting.
-        max_fraction: Maximum fraction of bankroll to stake. Defaults to 0.30.
-        gamma: Entropy bonus weight for diversification. If None, defaults to
-            0.5 * stake_cap.
-        lr: Learning rate for Adam optimizer. Defaults to 5e-2.
-        iters: Number of optimization iterations. Defaults to 3_000.
-        verbose: Whether to print diagnostic information. Defaults to False.
-        device: PyTorch device to use ('cpu' or 'cuda'). Defaults to "cpu".
-
-    Returns:
-        list[Bet]: Input bets with optimized stakes set in their stake attribute.
-
-    Notes:
-        - Uses Adam optimizer with gradient descent
-        - Enforces constraints softly through scaling:
-            1. Stakes positivity via softplus
-            2. Total stakes via scaling to respect stake_cap
-        - Includes Shannon entropy term for diversification
-        - Marginalizes over posterior uncertainty in edge estimates
-
-    Example:
-        >>> # edge_samples[bet.match_id] contains posterior samples for each outcome
-        >>> edge_samples = {
-        ...     ("match1", "H"): np.random.normal(0.1, 0.05, 1000),
-        ...     ("match1", "D"): np.random.normal(-0.05, 0.03, 1000),
-        ... }
-        >>> optimized_bets = bayesian_portfolio_optim(bets, edge_samples, bankroll=1000)
-
-    """
-    n = len(list_bets)
-    stake_cap = bankroll * max_fraction
-
-    if gamma is None:
-        gamma = 0.5 * stake_cap
-
-    # ── 1. Build edge samples matrix (n_bets, n_samples) ──────────────────
-    edge_matrix_list = []
-    for bet in list_bets:
-        # Support both (match_id, market) tuple keys and match_id keys
-        key = (bet.match_id, bet.market)
-        if key in edge_samples:
-            samples = edge_samples[key]
-        elif bet.match_id in edge_samples:
-            # Fallback: assume edge_samples[match_id] is already the right samples
-            samples = edge_samples[bet.match_id]
-        else:
-            raise KeyError(f"No edge samples found for bet {bet.match_id}, market {bet.market}")
-        edge_matrix_list.append(samples)
-
-    # Convert to tensor: shape (n_bets, n_samples)
-    edge_matrix_np = np.stack(edge_matrix_list, axis=0)
-    edge_matrix: Tensor = torch.tensor(edge_matrix_np, device=device, dtype=torch.float)
-
-    # ── 2. Initialize stakes and optimizer ────────────────────────────────
-    stake_raw = torch.zeros(n, device=device, requires_grad=True, dtype=torch.float)
-    opt = torch.optim.Adam([stake_raw], lr=lr)
-
-    def stakes_from_raw() -> Tensor:
-        """Positive stakes respecting Σ s ≤ stake_cap (via scaling)."""
-        s_pos = torch.nn.functional.softplus(stake_raw)
-        total = torch.sum(s_pos) + 1e-8
-        scale = torch.minimum(
-            torch.tensor(1.0, device=device),
-            torch.tensor(stake_cap, device=device) / total,
-        ).float()
-        return s_pos * scale
-
-    # ── 3. Optimization loop ──────────────────────────────────────────────
-    pbar = tqdm(range(iters))
-    for _ in pbar:
-        opt.zero_grad()
-        s = stakes_from_raw()
-
-        # Compute expected gain marginalized over samples
-        # gain_per_sample[k] = Σ_i edge_i^(k) * s_i
-        # E[gain] = (1/K) * Σ_k gain_per_sample[k]
-        gain_per_sample = torch.matmul(s, edge_matrix)  # shape: (n_samples,)
-        expected_gain = torch.mean(gain_per_sample)
-
-        # Entropy bonus for diversification
-        p = s / (torch.sum(s) + 1e-8)
-        entropy = -torch.sum(p * torch.log(p + 1e-8))
-
-        # Compute variance of gain across samples (for monitoring)
-        gain_std = torch.std(gain_per_sample)
-
-        # Loss: negative of (expected gain + entropy bonus)
-        loss = -(expected_gain + gamma * entropy)
-
-        loss.backward()
-        opt.step()
-        pbar.set_postfix(
-            {
-                "loss": loss.item(),
-                "E[gain]": expected_gain.item(),
-                "std[gain]": gain_std.item(),
-            }
-        )
-
-    # ── 4. Extract final stakes ───────────────────────────────────────────
-    with torch.no_grad():
-        final_stakes = stakes_from_raw().cpu().numpy()
-
-    for bet, stake in zip(list_bets, final_stakes):
-        bet.stake = float(stake.round())
-
-    if verbose:
-        stake_sum = final_stakes.sum()
-        print(
-            f"\nTotal stake used: {stake_sum:.2f} "
-            f"({stake_sum / bankroll * 100:.1f} % of bankroll)"
-        )
-        # Compute posterior statistics
-        with torch.no_grad():
-            s_tensor = torch.tensor(final_stakes, device=device, dtype=torch.float)
-            gains = torch.matmul(s_tensor, edge_matrix).cpu().numpy()
-        print(f"E[Gain]: {gains.mean():.2f} ± {gains.std():.2f}")
-        print(f"P(Gain > 0): {(gains > 0).mean():.1%}")
-        print(f"5th percentile: {np.percentile(gains, 5):.2f}")
-        print(f"95th percentile: {np.percentile(gains, 95):.2f}")
-        for bet in list_bets:
-            print(bet)
-
-    return list_bets
-
-
-def mean_variance_markowitz(
-    list_bets: list[Bet],
-    bankroll: float,
-    risk_aversion: float = 1.0,
-    lr: float = 1e-2,
-    iters: int = 5000,
-    device: str = "cpu",
-    verbose: bool = False,
-):
-    mu_np, sigma_np = stack_markowitz(list_bets)
-    mu: Tensor = torch.tensor(mu_np, device=device, dtype=torch.float)
-    sigma: Tensor = torch.tensor(sigma_np, device=device, dtype=torch.float)
-
-    stake_raw = torch.zeros(mu.numel(), device=device, requires_grad=True, dtype=torch.float)
-    optimizer = torch.optim.Adam([stake_raw], lr=lr)
-
-    def get_valid_stakes() -> Tensor:
-        s_pos = torch.nn.functional.softplus(stake_raw)
-        S = torch.sum(s_pos) + 1e-8  # avoid /0
-        scale = torch.minimum(
-            torch.tensor(1.0, device=device), torch.tensor(bankroll, device=device) / S
-        ).float()
-        return s_pos * scale
-
-    pbar = tqdm(range(iters))
-    for t in pbar:
-        optimizer.zero_grad()
-        s = get_valid_stakes()
-        ev = torch.dot(mu, s)
-        var = torch.sum((sigma * s**2))
-        if verbose:
-            print("var", var)
-            print("ev", ev)
-
-        loss = -(ev - risk_aversion * var)
-        loss.backward()
-        optimizer.step()
-        pbar.set_postfix({"loss": loss.item(), "EV": ev.item()})
-
-    with torch.no_grad():
-        final_stakes = get_valid_stakes().cpu().numpy()
-    for b, s in zip(list_bets, final_stakes):
-        b.stake = float(s.round())
-    if verbose:
-        stake_sum = final_stakes.sum()
-        retmax = sum((b.stake * b.odds for b in list_bets))
-        print(
-            f"\nTotal stake used: {stake_sum:.2f} " f"({stake_sum/bankroll*100:.1f} % of bankroll)"
-        )
-        print(f"\n Possible return {retmax:.1f}")
-        for b in list_bets:
-            print(b)
     return list_bets
