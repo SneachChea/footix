@@ -25,6 +25,12 @@ configuration (Ruff and mypy), then tests run on Python 3.12, 3.13 and 3.14
 on Ubuntu, plus Python 3.12 on macOS. The documentation build is covered by
 `tests/test_docs.py`.
 
+## Git policy
+
+Never commit, push, or open pull requests unless the human partner explicitly
+asks for it in the current request. Permission granted for one change never
+carries over to the next one — ask first, every time.
+
 ## Architecture
 
 - **`footix/models/`** — prediction and score models:
