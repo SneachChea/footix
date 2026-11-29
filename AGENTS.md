@@ -96,6 +96,9 @@ Sphinx sources live in `docs/source/`: installation and data-source guides,
 Elo/Poisson tutorials, the prediction-export tutorial, the
 `GoalMatrix` cookbook, and autodoc API pages for all `footix` subpackages.
 Public code follows Google-style docstrings.
+Agent process artifacts (implementation plans, ledgers, task briefs) are
+never committed: keep them under `.superpowers/` (git-ignored), never under
+`docs/`.
 
 ## Graphify
 
