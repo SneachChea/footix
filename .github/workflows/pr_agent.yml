@@ -3,15 +3,25 @@ name: PR Agent - OpenCode Go
 on:
   pull_request_target:
     types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
 
 jobs:
   pr_agent:
     if: >-
-      github.event.pull_request.user.login == 'SneachChea'
-      && !github.event.pull_request.draft
+      (
+        github.event_name == 'pull_request_target'
+        && github.event.pull_request.user.login == 'SneachChea'
+        && !github.event.pull_request.draft
+      ) || (
+        github.event_name == 'issue_comment'
+        && github.event.issue.pull_request
+        && github.event.comment.user.login == 'SneachChea'
+        && startsWith(github.event.comment.body, '/')
+      )
 
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
 
     permissions:
       contents: read
@@ -25,12 +35,21 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
 
-          config.model: "opencode_go/deepseek"
+          # Model configuration
+          config.model: "opencode_go/deepseek-v4.1-flash"
+          config.reasoning_effort: "max"
+          config.additional_reasoning_effort_models: '["deepseek-v4.1-flash"]'
           config.fallback_models: '[]'
+
+          # Inference configuration
+          config.ai_timeout: "900"
+          config.retry_same_model_on_timeout: "false"
           config.output_run_details: "true"
 
+          # OpenCode Go compatibility
           litellm.add_session_id_to_requests: "true"
 
+          # Automatic actions
           github_action_config.auto_review: "true"
           github_action_config.auto_describe: "false"
           github_action_config.auto_improve: "true"
