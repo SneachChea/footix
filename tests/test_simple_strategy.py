@@ -40,3 +40,12 @@ def test_flat_staking_with_zero_bets():
     fraction = 0.2
     result = flat_staking(bets, bankroll, fraction)
     assert result == []
+
+
+@pytest.mark.parametrize(
+    ("bankroll", "fraction"),
+    [(-100.0, 0.1), (100.0, -0.1), (float("nan"), 0.1), (100.0, float("inf"))],
+)
+def test_flat_staking_rejects_invalid_bankroll_or_fraction(bets_list, bankroll, fraction):
+    with pytest.raises(ValueError, match="non-negative"):
+        flat_staking(bets_list, bankroll, fraction)

@@ -25,6 +25,12 @@ configuration (Ruff and mypy), then tests run on Python 3.12, 3.13 and 3.14
 on Ubuntu, plus Python 3.12 on macOS. The documentation build is covered by
 `tests/test_docs.py`.
 
+## Git policy
+
+Never commit, push, or open pull requests unless the human partner explicitly
+asks for it in the current request. Permission granted for one change never
+carries over to the next one — ask first, every time.
+
 ## Architecture
 
 - **`footix/models/`** — prediction and score models:
@@ -53,8 +59,10 @@ on Ubuntu, plus Python 3.12 on macOS. The documentation build is covered by
     distributions, confidence and per-match errors.
 - **`footix/strategy/`** — betting domain and allocation:
   `Bet`/`OddsInput`, edge-floor and posterior-aware selection, candidate
-  diagnostics, classic/fractional/Bayesian/shrinkage Kelly, flat staking, and
-  SciPy/PyTorch portfolio optimizers (`PortfolioScenarios`).
+  diagnostics, `kelly_strategy` fractional Kelly staking, flat staking, and
+  the scenario-based PyTorch portfolio optimiser `optimise_portfolio`
+  (`PortfolioScenarios`; mutually exclusive selections of a match, e.g.
+  `H`/`D`/`A`, never win in the same scenario).
 - **`footix/metrics/`** — `rps`, `log_loss`, `brier_score`, `accuracy`,
   `incertity`, `zscore`, posterior confidence metrics, and standings/form
   calculations.
@@ -94,6 +102,9 @@ Sphinx sources live in `docs/source/`: installation and data-source guides,
 Elo/Poisson tutorials, the prediction-export tutorial, the
 `GoalMatrix` cookbook, and autodoc API pages for all `footix` subpackages.
 Public code follows Google-style docstrings.
+Agent process artifacts (implementation plans, ledgers, task briefs) are
+never committed: keep them under `.superpowers/` (git-ignored), never under
+`docs/`.
 
 ## Graphify
 

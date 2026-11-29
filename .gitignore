@@ -37,3 +37,7 @@ notebooks_dev/
 # Auto-research sandbox
 /experimentation/
 
+# Agent process artifacts (plans, ledgers, briefs) — never committed
+.superpowers/
+docs/superpowers/
+

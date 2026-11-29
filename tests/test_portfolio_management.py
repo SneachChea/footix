@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 
 from footix.strategy.bets import Bet
-from footix.strategy.kelly_strategies import fractional_kelly
-from footix.strategy.portfolio_management import PortfolioScenarios, optimise_portfolio_torch
+from footix.strategy.kelly_strategies import kelly_strategy
+from footix.strategy.portfolio_management import PortfolioScenarios, optimise_portfolio
 
 
 def _scenarios(
@@ -20,13 +20,13 @@ def _scenarios(
 
 def test_torch_portfolio_handles_empty_input() -> None:
     scenarios = PortfolioScenarios(np.empty((0, 0)), ())
-    assert optimise_portfolio_torch([], bankroll=100.0, scenarios=scenarios) == []
+    assert optimise_portfolio([], bankroll=100.0, scenarios=scenarios) == []
 
 
 def test_torch_portfolio_respects_rounded_bankroll_cap() -> None:
     bets = [Bet("m1", "H", 2.2, 0.55), Bet("m2", "H", 2.1, 0.54)]
     scenarios = _scenarios(bets, [0.55, 0.54], np.random.default_rng(0))
-    result = optimise_portfolio_torch(
+    result = optimise_portfolio(
         bets,
         bankroll=100.0,
         scenarios=scenarios,
@@ -44,7 +44,7 @@ def test_torch_portfolio_rejects_misaligned_scenarios() -> None:
     scenarios = PortfolioScenarios(scenarios.returns, (("m1", "H"), ("m3", "A")))
 
     with pytest.raises(ValueError, match="bet_keys"):
-        optimise_portfolio_torch(bets, bankroll=100.0, scenarios=scenarios)
+        optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios)
 
 
 def test_torch_portfolio_rejects_non_finite_returns() -> None:
@@ -52,7 +52,7 @@ def test_torch_portfolio_rejects_non_finite_returns() -> None:
     scenarios = PortfolioScenarios(np.full((100, 1), np.nan), (("m1", "H"),))
 
     with pytest.raises(ValueError, match="finite"):
-        optimise_portfolio_torch(bets, bankroll=100.0, scenarios=scenarios)
+        optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios)
 
 
 def test_torch_portfolio_rejects_max_fraction_at_one() -> None:
@@ -60,7 +60,7 @@ def test_torch_portfolio_rejects_max_fraction_at_one() -> None:
     scenarios = _scenarios(bets, [0.55], np.random.default_rng(2))
 
     with pytest.raises(ValueError, match="max_fraction"):
-        optimise_portfolio_torch(bets, bankroll=100.0, scenarios=scenarios, max_fraction=1.0)
+        optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios, max_fraction=1.0)
 
 
 def test_kelly_tilts_toward_lower_variance_bet() -> None:
@@ -69,7 +69,7 @@ def test_kelly_tilts_toward_lower_variance_bet() -> None:
     low_var = Bet("m2", "H", 1.6667, 0.9)
     scenarios = _scenarios([high_var, low_var], [0.5, 0.9], np.random.default_rng(3))
 
-    result = optimise_portfolio_torch(
+    result = optimise_portfolio(
         [high_var, low_var],
         bankroll=100.0,
         scenarios=scenarios,
@@ -87,15 +87,73 @@ def test_torch_portfolio_deterministic_given_scenarios() -> None:
 
     def run() -> list[float]:
         fresh = [Bet("m1", "H", 2.2, 0.55), Bet("m2", "H", 2.1, 0.54)]
-        optimise_portfolio_torch(fresh, bankroll=100.0, scenarios=scenarios, iters=100)
+        optimise_portfolio(fresh, bankroll=100.0, scenarios=scenarios, iters=100)
         return [bet.stake for bet in fresh]
 
     assert run() == run()
 
 
-def test_fractional_kelly_respects_total_cap() -> None:
+def test_kelly_strategy_respects_total_cap() -> None:
     bets = [Bet("m1", "H", 2.0, 0.60), Bet("m2", "H", 2.0, 0.60)]
-    result = fractional_kelly(bets, bankroll=100.0, fraction_kelly=0.25, max_fraction=0.30)
+    result = kelly_strategy(bets, bankroll=100.0, fraction_kelly=0.25, max_fraction=0.30)
 
     assert sum(bet.stake for bet in result) <= 30.0
     assert all(bet.stake > 0 for bet in result)
+
+
+def test_optimise_portfolio_rejects_two_outcomes_winning_same_match() -> None:
+    bets = [Bet("m1", "H", 2.0, 0.5), Bet("m1", "D", 4.0, 0.25)]
+    # Row 0: home and draw both win — an impossible scenario.
+    returns = np.array([[1.0, 3.0], [-1.0, -1.0]])
+    scenarios = PortfolioScenarios(returns=returns, bet_keys=(("m1", "H"), ("m1", "D")))
+
+    with pytest.raises(ValueError, match="one outcome"):
+        optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios)
+
+
+def test_optimise_portfolio_accepts_one_outcome_per_match() -> None:
+    bets = [Bet("m1", "H", 2.0, 0.5), Bet("m1", "D", 4.0, 0.25)]
+    # H wins, D wins, then A realized (both lose): all legitimate.
+    returns = np.array([[1.0, -1.0], [-1.0, 3.0], [-1.0, -1.0]])
+    scenarios = PortfolioScenarios(returns=returns, bet_keys=(("m1", "H"), ("m1", "D")))
+
+    optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios, iters=10)  # no raise
+
+
+def test_optimise_portfolio_accepts_duplicate_market_columns() -> None:
+    bets = [Bet("m1", "H", 2.0, 0.5), Bet("m1", "H", 2.1, 0.5), Bet("m1", "D", 4.0, 0.25)]
+    # Same outcome at two bookmakers wins together; the draw loses.
+    returns = np.array([[1.0, 1.1, -1.0], [-1.0, -1.0, -1.0]])
+    scenarios = PortfolioScenarios(
+        returns=returns, bet_keys=(("m1", "H"), ("m1", "H"), ("m1", "D"))
+    )
+
+    optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios, iters=10)  # no raise
+
+
+def test_optimise_portfolio_accepts_result_and_totals_co_winning() -> None:
+    # A 3-0 home win pays both the match-result bet and the over-2.5 bet.
+    bets = [Bet("m1", "H", 2.0, 0.5), Bet("m1", "O2.5", 1.9, 0.5)]
+    returns = np.array([[1.0, 0.9], [-1.0, -1.0]])
+    scenarios = PortfolioScenarios(returns=returns, bet_keys=(("m1", "H"), ("m1", "O2.5")))
+
+    optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios, iters=10)  # no raise
+
+
+def test_optimise_portfolio_rejects_totals_double_win() -> None:
+    bets = [Bet("m1", "U2.5", 2.0, 0.5), Bet("m1", "O2.5", 2.1, 0.5)]
+    # Under and over 2.5 can never win in the same scenario.
+    returns = np.array([[1.0, 1.1], [-1.0, -1.0]])
+    scenarios = PortfolioScenarios(returns=returns, bet_keys=(("m1", "U2.5"), ("m1", "O2.5")))
+
+    with pytest.raises(ValueError, match="one outcome"):
+        optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios)
+
+
+def test_optimise_portfolio_reports_non_finite_returns_first() -> None:
+    bets = [Bet("m1", "H", 2.0, 0.5), Bet("m1", "D", 4.0, 0.25)]
+    returns = np.array([[np.inf, 3.0]])
+    scenarios = PortfolioScenarios(returns=returns, bet_keys=(("m1", "H"), ("m1", "D")))
+
+    with pytest.raises(ValueError, match="finite"):
+        optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios)
