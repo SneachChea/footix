@@ -1,3 +1,4 @@
+
 name: PR Agent - OpenCode Go
 
 on:
@@ -21,35 +22,116 @@ jobs:
       )
 
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
 
     permissions:
       contents: read
       issues: write
       pull-requests: write
 
+    env:
+      PR_AGENT_REF: "4ae117c4af71ec92e361f8dee1124439f8a7b4a3"
+
     steps:
-      - name: PR Agent
-        uses: The-PR-Agent/pr-agent@main
+      # Build PR-Agent from verified upstream source
+      - name: Build PR-Agent
+        run: |
+          git init "$RUNNER_TEMP/pr-agent"
+          cd "$RUNNER_TEMP/pr-agent"
+
+          git remote add origin https://github.com/The-PR-Agent/pr-agent.git
+          git fetch --depth 1 origin "$PR_AGENT_REF"
+          git checkout --detach FETCH_HEAD
+
+          test "$(git rev-parse HEAD)" = "$PR_AGENT_REF"
+
+          docker build \
+            --file docker/Dockerfile \
+            --target github_action \
+            --tag local/pr-agent:opencode-go \
+            .
+
+      # Verify provider support before inference
+      - name: Validate LiteLLM and model metadata
+        run: |
+          docker run --rm -i \
+            --entrypoint python \
+            local/pr-agent:opencode-go - <<'PY'
+          from importlib.metadata import version
+          import litellm
+
+          model = "opencode_go/deepseek-v4.1-flash"
+
+          print("LiteLLM version:", version("litellm"))
+
+          info = litellm.get_model_info(model)
+
+          for key in (
+              "litellm_provider",
+              "max_input_tokens",
+              "max_output_tokens",
+              "supports_reasoning",
+          ):
+              print(f"{key}: {info.get(key)}")
+
+          assert info.get("litellm_provider") == "opencode_go"
+          assert int(info.get("max_input_tokens") or 0) > 0
+
+          print("Supported parameters:")
+          print(litellm.get_supported_openai_params(model=model))
+
+          print("Provider validation passed.")
+          PY
+
+      # Run the official GitHub Action entrypoint
+      - name: Run PR-Agent
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
 
-          # Model configuration
-          config.model: "opencode_go/deepseek-v4.1-flash"
-          config.reasoning_effort: "max"
-          config.additional_reasoning_effort_models: '["deepseek-v4.1-flash"]'
-          config.fallback_models: '[]'
+          CONFIG__MODEL: "opencode_go/deepseek-v4.1-flash"
+          CONFIG__REASONING_EFFORT: "max"
+          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["deepseek-v4.1-flash"]'
+          CONFIG__FALLBACK_MODELS: '[]'
 
-          # Inference configuration
-          config.ai_timeout: "900"
-          config.retry_same_model_on_timeout: "false"
-          config.output_run_details: "true"
+          CONFIG__CUSTOM_MODEL_MAX_TOKENS: "1000000"
+          CONFIG__MAX_MODEL_TOKENS: "250000"
 
-          # OpenCode Go compatibility
-          litellm.add_session_id_to_requests: "true"
+          CONFIG__AI_TIMEOUT: "900"
+          CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
+          CONFIG__OUTPUT_RUN_DETAILS: "true"
 
-          # Automatic actions
-          github_action_config.auto_review: "true"
-          github_action_config.auto_describe: "false"
-          github_action_config.auto_improve: "true"
+          LITELLM__ADD_SESSION_ID_TO_REQUESTS: "true"
+
+          GITHUB_ACTION_CONFIG__AUTO_REVIEW: "true"
+          GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: "false"
+          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: "false"
+          GITHUB_ACTION_CONFIG__PR_ACTIONS: '["opened","reopened","ready_for_review"]'
+
+        run: |
+          docker run --rm \
+            -e GITHUB_TOKEN \
+            -e OPENCODE_API_KEY \
+            -e GITHUB_EVENT_NAME \
+            -e GITHUB_REPOSITORY \
+            -e GITHUB_ACTOR \
+            -e GITHUB_SERVER_URL \
+            -e GITHUB_API_URL \
+            -e GITHUB_ACTIONS=true \
+            -e GITHUB_EVENT_PATH=/event.json \
+            -e CONFIG__MODEL \
+            -e CONFIG__REASONING_EFFORT \
+            -e CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS \
+            -e CONFIG__FALLBACK_MODELS \
+            -e CONFIG__CUSTOM_MODEL_MAX_TOKENS \
+            -e CONFIG__MAX_MODEL_TOKENS \
+            -e CONFIG__AI_TIMEOUT \
+            -e CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT \
+            -e CONFIG__OUTPUT_RUN_DETAILS \
+            -e LITELLM__ADD_SESSION_ID_TO_REQUESTS \
+            -e GITHUB_ACTION_CONFIG__AUTO_REVIEW \
+            -e GITHUB_ACTION_CONFIG__AUTO_DESCRIBE \
+            -e GITHUB_ACTION_CONFIG__AUTO_IMPROVE \
+            -e GITHUB_ACTION_CONFIG__PR_ACTIONS \
+            -v "$GITHUB_EVENT_PATH:/event.json:ro" \
+            local/pr-agent:opencode-go
