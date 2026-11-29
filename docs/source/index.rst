@@ -28,7 +28,7 @@ Start here
       :link: installation
       :link-type: doc
 
-      Install with ``uv`` or ``pip``, including the CPU-only PyTorch default.
+      Install with ``uv`` or ``pip``; PyTorch is no longer a dependency since v0.5.0.
 
    .. grid-item-card:: Guides
       :link: guides/index

@@ -60,7 +60,7 @@ carries over to the next one — ask first, every time.
 - **`footix/strategy/`** — betting domain and allocation:
   `Bet`/`OddsInput`, edge-floor and posterior-aware selection, candidate
   diagnostics, `kelly_strategy` fractional Kelly staking, flat staking, and
-  the scenario-based PyTorch portfolio optimiser `optimise_portfolio`
+  the scenario-based Kelly portfolio optimiser `optimise_portfolio`
   (`PortfolioScenarios`; mutually exclusive selections of a match, e.g.
   `H`/`D`/`A`, never win in the same scenario).
 - **`footix/metrics/`** — `rps`, `log_loss`, `brier_score`, `accuracy`,
