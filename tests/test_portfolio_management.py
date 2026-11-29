@@ -219,9 +219,51 @@ def test_optimise_portfolio_raises_when_solver_diverges(
     scenarios = _scenarios(bets, [0.6, 0.6], np.random.default_rng(11))
 
     def fake_minimize(*args: object, **kwargs: object) -> object:
-        return SimpleNamespace(x=np.full(2, np.nan), success=False, message="boom")
+        # success=True isolates the non-finite guard from the convergence
+        # warning, which has its own test.
+        return SimpleNamespace(x=np.full(2, np.nan), success=True, message="")
 
     monkeypatch.setattr(portfolio_management, "minimize", fake_minimize)
 
     with pytest.raises(RuntimeError, match="non-finite"):
         portfolio_management.optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios)
+
+
+def test_optimise_portfolio_warns_when_solver_does_not_converge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bets = [Bet("m1", "H", 2.2, 0.55), Bet("m2", "H", 2.1, 0.54)]
+    scenarios = _scenarios(bets, [0.55, 0.54], np.random.default_rng(12))
+
+    def fake_minimize(*args: object, **kwargs: object) -> object:
+        return SimpleNamespace(
+            x=np.full(2, 0.05), success=False, message="Iteration limit reached"
+        )
+
+    monkeypatch.setattr(portfolio_management, "minimize", fake_minimize)
+
+    with pytest.warns(RuntimeWarning, match="did not converge"):
+        result = portfolio_management.optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios)
+
+    assert sum(bet.stake for bet in result) == 10.0
+
+
+def test_optimise_portfolio_rejects_same_line_totals_double_win() -> None:
+    # Under and over the SAME line never win in the same scenario, whatever
+    # the line value.
+    bets = [Bet("m1", "U3.5", 2.0, 0.5), Bet("m1", "O3.5", 2.1, 0.5)]
+    returns = np.array([[1.0, 1.1], [-1.0, -1.0]])
+    scenarios = PortfolioScenarios(returns=returns, bet_keys=(("m1", "U3.5"), ("m1", "O3.5")))
+
+    with pytest.raises(ValueError, match="one outcome"):
+        optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios)
+
+
+def test_optimise_portfolio_accepts_totals_on_different_lines_co_winning() -> None:
+    # A 3-goal match pays both over 2.5 and under 3.5: different lines are
+    # not exclusive.
+    bets = [Bet("m1", "O2.5", 1.9, 0.5), Bet("m1", "U3.5", 2.0, 0.5)]
+    returns = np.array([[0.9, 1.0], [-1.0, -1.0]])
+    scenarios = PortfolioScenarios(returns=returns, bet_keys=(("m1", "O2.5"), ("m1", "U3.5")))
+
+    optimise_portfolio(bets, bankroll=100.0, scenarios=scenarios, iters=10)  # no raise
