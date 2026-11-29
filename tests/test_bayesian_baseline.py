@@ -110,6 +110,21 @@ def test_predict_equals_mean_of_market_samples_total_goals(monkeypatch: Any) -> 
     assert np.isclose(prediction.more_25_goals(), samples_mean[1], atol=1e-10)
 
 
+def test_predict_preserves_the_joint_posterior_matrix(monkeypatch: Any) -> None:
+    """GoalMatrix.from_joint must keep score-level posterior probabilities."""
+    _patch_fit(monkeypatch, None)
+    model = BayesianModel(n_goals=6)
+    model.fit(_sample_data())
+
+    teams = sorted(set(_sample_data()["home_team"]) | set(_sample_data()["away_team"]))
+    joint = model.posterior_predictive_distribution(teams[0], teams[1])
+    prediction = model.predict(teams[0], teams[1])
+
+    assert np.allclose(prediction.matrix_array, joint, atol=1e-12)
+    assert np.allclose(prediction.home_marginals, joint.sum(axis=1), atol=1e-12)
+    assert np.allclose(prediction.away_marginals, joint.sum(axis=0), atol=1e-12)
+
+
 def test_per_draw_normalization(monkeypatch: Any) -> None:
     """Every posterior draw is a proper probability vector for every market."""
     _patch_fit(monkeypatch, None)

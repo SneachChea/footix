@@ -10,13 +10,14 @@ Main exports:
     - OddsRange: Range of odds for filtering
     - ProbaResult: Probability prediction results
     - SampleProbaResult: Sampled probability results
+    - LineSettlementProbabilities: Asian-style line settlement probabilities
 """
 
 from importlib.metadata import PackageNotFoundError, version
 
 from .strategy.bets import Bet, OddsInput
 from .strategy.select_bets import EdgeFloorConfig, OddsRange
-from .utils.typing import ProbaResult, SampleProbaResult
+from .utils.typing import LineSettlementProbabilities, ProbaResult, SampleProbaResult
 
 try:
     __version__ = version("pyfootix")
@@ -31,4 +32,5 @@ __all__ = [
     "OddsInput",
     "ProbaResult",
     "SampleProbaResult",
+    "LineSettlementProbabilities",
 ]

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from footix.models.score_matrix import GoalMatrix
-from footix.utils.typing import ProbaResult
+from footix.utils.typing import LineSettlementProbabilities, ProbaResult
 
 
 class TestGoalMatrixInitialization:
@@ -402,3 +402,501 @@ class TestStringRepresentation:
         assert "Goal Matrix" in result
         assert "[" in result
         assert "]" in result
+
+
+class TestJointConstruction:
+    """Tests for building a GoalMatrix from a joint distribution."""
+
+    def test_from_joint_preserves_score_probabilities(self):
+        """The normalized joint matrix is reproduced cell by cell."""
+        joint = np.array([[0.10, 0.20], [0.15, 0.55]])
+
+        gm = GoalMatrix.from_joint(joint)
+
+        assert np.allclose(gm.matrix_array, joint)
+        assert np.allclose(gm.joint, joint)
+        assert gm.joint is gm.matrix_array
+
+    def test_from_joint_normalizes_input(self):
+        """An unnormalized joint distribution is normalized to unit mass."""
+        joint = np.array([[1.0, 2.0], [3.0, 4.0]])
+
+        gm = GoalMatrix.from_joint(joint)
+
+        assert math.isclose(float(np.sum(gm.matrix_array)), 1.0, rel_tol=1e-12)
+
+    def test_from_joint_sets_effective_marginals(self):
+        """Marginals of the joint become the construction vectors."""
+        joint = np.array([[0.10, 0.20], [0.15, 0.55]])
+
+        gm = GoalMatrix.from_joint(joint)
+
+        assert np.allclose(gm.home_marginals, joint.sum(axis=1))
+        assert np.allclose(gm.away_marginals, joint.sum(axis=0))
+        assert np.allclose(gm.home_goals_probs, gm.home_marginals)
+        assert np.allclose(gm.away_goals_probs, gm.away_marginals)
+
+    def test_from_joint_preserves_correlation(self):
+        """A joint matrix that is not an outer product keeps its score-level mass."""
+        joint = np.array([[0.4, 0.0], [0.0, 0.6]])
+
+        gm = GoalMatrix.from_joint(joint)
+
+        assert np.allclose(gm.matrix_array, joint)
+        assert math.isclose(gm.return_probas().proba_draw, 1.0, rel_tol=1e-12)
+
+    def test_from_joint_handles_zero_marginals(self):
+        """Rows/columns with zero marginal do not produce NaN correlations."""
+        joint = np.array([[0.5, 0.5], [0.0, 0.0]])
+
+        gm = GoalMatrix.from_joint(joint)
+
+        assert np.all(np.isfinite(gm.correlation_matrix))
+        assert np.allclose(gm.matrix_array, joint)
+        assert np.allclose(gm.home_marginals, [1.0, 0.0])
+        assert np.allclose(gm.away_marginals, [0.5, 0.5])
+
+    def test_from_joint_preserves_rare_cells(self):
+        """A rare cell whose marginal product underflows must be stored intact."""
+        joint = np.array([[1.0, 0.0], [0.0, 1e-200]])
+
+        gm = GoalMatrix.from_joint(joint)
+
+        assert gm.matrix_array[1, 1] == 1e-200
+        assert gm.home_marginals[1] == pytest.approx(1e-200, abs=0.0)
+        stored = gm.correlation_matrix
+        assert isinstance(stored, np.ndarray)
+        assert stored[1, 1] == pytest.approx(1e200)
+
+    def test_from_joint_copies_its_input(self):
+        """Mutating the caller's joint array must not change the matrix."""
+        joint = np.array([[0.25, 0.25], [0.25, 0.25]])
+        gm = GoalMatrix.from_joint(joint)
+
+        joint[0, 0] = 0.9
+
+        assert np.allclose(gm.matrix_array, 0.25)
+
+    def test_from_joint_rejects_non_2d(self):
+        with pytest.raises(ValueError, match="joint must be a 2D array"):
+            GoalMatrix.from_joint([0.5, 0.5])
+
+    def test_from_joint_rejects_non_square(self):
+        with pytest.raises(ValueError, match="joint must be square"):
+            GoalMatrix.from_joint(np.zeros((2, 3)))
+
+    def test_from_joint_rejects_empty(self):
+        with pytest.raises(ValueError, match="joint must be non-empty"):
+            GoalMatrix.from_joint(np.empty((0, 0)))
+
+    def test_from_joint_rejects_negative(self):
+        with pytest.raises(ValueError, match="joint must be non-negative"):
+            GoalMatrix.from_joint(np.array([[1.0, -0.1], [0.5, 0.5]]))
+
+    def test_from_joint_rejects_non_finite(self):
+        with pytest.raises(ValueError, match="joint must contain only finite values"):
+            GoalMatrix.from_joint(np.array([[1.0, np.nan], [0.5, 0.5]]))
+
+    def test_from_joint_rejects_zero_mass(self):
+        with pytest.raises(ValueError, match="joint must have positive total probability mass"):
+            GoalMatrix.from_joint(np.zeros((2, 2)))
+
+
+class TestImmutabilityAndMarginals:
+    """Tests for the read-only contract and effective marginals."""
+
+    def test_matrix_array_is_read_only(self):
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5])
+
+        with pytest.raises(ValueError, match="read-only"):
+            gm.matrix_array[0, 0] = 1.0
+
+    def test_input_vectors_are_read_only(self):
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5])
+        home = gm.home_goals_probs
+        away = gm.away_goals_probs
+        assert isinstance(home, np.ndarray)
+        assert isinstance(away, np.ndarray)
+
+        with pytest.raises(ValueError, match="read-only"):
+            home[0] = 1.0
+        with pytest.raises(ValueError, match="read-only"):
+            away[0] = 1.0
+
+    def test_correlation_matrix_is_read_only_but_caller_copy_is_not(self):
+        correlation = np.eye(2)
+
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5], correlation_matrix=correlation)
+        stored = gm.correlation_matrix
+        assert isinstance(stored, np.ndarray)
+
+        with pytest.raises(ValueError, match="read-only"):
+            stored[0, 0] = 2.0
+        assert correlation.flags.writeable
+
+    def test_inputs_are_copied_not_aliased(self):
+        """Mutating the caller's arrays after construction must not leak in."""
+        home = np.array([0.5, 0.5])
+        away = np.array([0.5, 0.5])
+        correlation = np.eye(2)
+        gm = GoalMatrix(home, away, correlation_matrix=correlation)
+
+        home[0] = 0.9
+        away[1] = 0.9
+        correlation[0, 0] = 3.0
+
+        assert np.allclose(gm.home_goals_probs, [0.5, 0.5])
+        assert np.allclose(gm.away_goals_probs, [0.5, 0.5])
+        assert np.allclose(gm.correlation_matrix, np.eye(2))
+
+    def test_marginals_sum_to_one(self):
+        gm = GoalMatrix([0.2, 0.5, 0.3], [0.3, 0.4, 0.3])
+
+        assert math.isclose(float(np.sum(gm.home_marginals)), 1.0, rel_tol=1e-12)
+        assert math.isclose(float(np.sum(gm.away_marginals)), 1.0, rel_tol=1e-12)
+
+    def test_effective_marginals_differ_after_reweighting(self):
+        """Input vectors are construction inputs, not always final marginals."""
+        correlation = np.array([[1.0, 9.0], [1.0, 1.0]])
+
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5], correlation_matrix=correlation)
+
+        assert not np.allclose(gm.home_goals_probs, gm.home_marginals)
+        assert math.isclose(float(np.sum(gm.home_marginals)), 1.0, rel_tol=1e-12)
+        assert math.isclose(float(np.sum(gm.away_marginals)), 1.0, rel_tol=1e-12)
+
+
+class TestProbabilityInvariants:
+    """Invariants that every properly built score matrix must satisfy."""
+
+    def test_matrix_is_normalized(self):
+        gm = GoalMatrix([0.2, 0.5, 0.3], [0.3, 0.4, 0.3])
+
+        assert math.isclose(float(np.sum(gm.matrix_array)), 1.0, rel_tol=1e-12)
+
+    def test_1x2_sums_to_one(self):
+        gm = GoalMatrix([0.2, 0.5, 0.3], [0.3, 0.4, 0.3])
+        probas = gm.return_probas()
+
+        assert math.isclose(
+            probas.proba_home + probas.proba_draw + probas.proba_away, 1.0, rel_tol=1e-12
+        )
+
+    def test_home_away_symmetry(self):
+        home_probs = [0.1, 0.3, 0.4, 0.2]
+        away_probs = [0.2, 0.3, 0.35, 0.15]
+
+        direct = GoalMatrix(home_probs, away_probs)
+        swapped = GoalMatrix(away_probs, home_probs)
+
+        direct_probas = direct.return_probas()
+        swapped_probas = swapped.return_probas()
+        assert math.isclose(direct_probas.proba_home, swapped_probas.proba_away, rel_tol=1e-12)
+        assert math.isclose(direct_probas.proba_draw, swapped_probas.proba_draw, rel_tol=1e-12)
+        assert math.isclose(direct_probas.proba_away, swapped_probas.proba_home, rel_tol=1e-12)
+        assert math.isclose(
+            direct.probability_both_teams_scores(),
+            swapped.probability_both_teams_scores(),
+            rel_tol=1e-12,
+        )
+        assert np.allclose(direct.total_goals_probs(), swapped.total_goals_probs())
+
+    def test_asian_handicap_mirror_symmetry(self):
+        home_probs = [0.1, 0.3, 0.4, 0.2]
+        away_probs = [0.2, 0.3, 0.35, 0.15]
+
+        direct = GoalMatrix(home_probs, away_probs)
+        swapped = GoalMatrix(away_probs, home_probs)
+
+        for handicap in (-0.75, -0.5, 0.0, 0.25, 0.5):
+            mirrored = direct.asian_handicap_settlement(handicap).reversed()
+            assert swapped.asian_handicap_settlement(-handicap) == pytest.approx(mirrored)
+
+    def test_double_chance_counts_each_outcome_twice(self):
+        gm = GoalMatrix([0.2, 0.5, 0.3], [0.3, 0.4, 0.3])
+
+        p_1x, p_x2, p_12 = gm.double_chance()
+
+        assert math.isclose(p_1x + p_x2 + p_12, 2.0, rel_tol=1e-12)
+
+    def test_btts_complement_identity(self):
+        gm = GoalMatrix([0.2, 0.5, 0.3], [0.3, 0.4, 0.3])
+
+        p_home_zero = float(np.sum(gm.matrix_array[0, :]))
+        p_away_zero = float(np.sum(gm.matrix_array[:, 0]))
+        p_zero_zero = float(gm.matrix_array[0, 0])
+        expected = 1.0 - p_home_zero - p_away_zero + p_zero_zero
+
+        assert math.isclose(gm.probability_both_teams_scores(), expected, rel_tol=1e-12)
+
+    def test_total_goals_distribution_sums_to_one(self):
+        gm = GoalMatrix([0.2, 0.5, 0.3], [0.3, 0.4, 0.3])
+
+        totals = gm.total_goals_probs()
+
+        assert totals.shape == (5,)
+        assert math.isclose(float(np.sum(totals)), 1.0, rel_tol=1e-12)
+
+
+class TestGenericTotals:
+    """Tests for the arbitrary-line total-goals API."""
+
+    def test_shortcuts_match_generic_api(self):
+        gm = GoalMatrix([0.3, 0.3, 0.2, 0.2], [0.3, 0.3, 0.2, 0.2])
+
+        assert math.isclose(gm.less_15_goals(), gm.under_probability(1.5), rel_tol=1e-12)
+        assert math.isclose(gm.more_15_goals(), gm.over_probability(1.5), rel_tol=1e-12)
+        assert math.isclose(gm.less_25_goals(), gm.under_probability(2.5), rel_tol=1e-12)
+        assert math.isclose(gm.more_25_goals(), gm.over_probability(2.5), rel_tol=1e-12)
+
+    def test_under_push_over_partition(self):
+        gm = GoalMatrix([0.3, 0.3, 0.2, 0.2], [0.3, 0.3, 0.2, 0.2])
+
+        for line in (0.0, 0.5, 1.25, 1.5, 2.0, 2.25, 2.5, 2.75, 3.0):
+            total = (
+                gm.under_probability(line) + gm.push_probability(line) + gm.over_probability(line)
+            )
+            assert math.isclose(total, 1.0, rel_tol=1e-12), line
+
+    def test_over_probability_is_never_negative(self):
+        """Over reads the Under settlement's losses, never ``1 - under - push``."""
+        gm = GoalMatrix.from_joint([[5.0, 4.0], [1.0, 0.0]])
+
+        assert gm.over_probability(1.5) == 0.0
+
+    def test_over_probability_keeps_tiny_mass(self):
+        """Mass far below float precision must not be cancelled away."""
+        gm = GoalMatrix.from_joint([[1.0, 1e-18], [0.0, 0.0]])
+
+        assert gm.over_probability(0.5) == pytest.approx(1e-18, abs=0.0)
+
+    def test_quarter_line_splits_the_stake(self):
+        gm = GoalMatrix([0.3, 0.3, 0.2, 0.2], [0.3, 0.3, 0.2, 0.2])
+
+        assert math.isclose(
+            gm.under_probability(2.25),
+            0.5 * (gm.under_probability(2.0) + gm.under_probability(2.5)),
+            rel_tol=1e-12,
+        )
+        assert math.isclose(
+            gm.under_probability(2.75),
+            0.5 * (gm.under_probability(2.5) + gm.under_probability(3.0)),
+            rel_tol=1e-12,
+        )
+
+    def test_push_probability_only_on_integer_lines(self):
+        gm = GoalMatrix([0.3, 0.3, 0.2, 0.2], [0.3, 0.3, 0.2, 0.2])
+        m = gm.matrix_array
+        expected = m[0, 2] + m[1, 1] + m[2, 0]
+
+        assert math.isclose(gm.push_probability(2.0), expected, rel_tol=1e-12)
+        assert math.isclose(gm.push_probability(2.5), 0.0, abs_tol=1e-12)
+
+    def test_total_goals_distribution_matches_direct_sums(self):
+        gm = GoalMatrix([0.1, 0.2, 0.7], [0.3, 0.3, 0.4])
+        m = gm.matrix_array
+        expected = np.array(
+            [
+                m[0, 0],
+                m[0, 1] + m[1, 0],
+                m[0, 2] + m[1, 1] + m[2, 0],
+                m[1, 2] + m[2, 1],
+                m[2, 2],
+            ]
+        )
+
+        assert np.allclose(gm.total_goals_probs(), expected)
+
+    def test_total_goals_settlement_quarter_line(self):
+        gm = GoalMatrix([0.3, 0.3, 0.2, 0.2], [0.3, 0.3, 0.2, 0.2])
+        m = gm.matrix_array
+
+        settlement = gm.total_goals_settlement(2.25)
+
+        assert isinstance(settlement, LineSettlementProbabilities)
+        assert math.isclose(settlement.win, m[0, 0] + m[0, 1] + m[1, 0], rel_tol=1e-12)
+        assert math.isclose(settlement.half_win, m[0, 2] + m[1, 1] + m[2, 0], rel_tol=1e-12)
+        assert math.isclose(settlement.push, 0.0, abs_tol=1e-12)
+        assert math.isclose(settlement.half_loss, 0.0, abs_tol=1e-12)
+        assert math.isclose(settlement.loss, 1.0 - settlement.win - settlement.half_win)
+
+    def test_total_goals_settlement_integer_line(self):
+        gm = GoalMatrix([0.3, 0.3, 0.2, 0.2], [0.3, 0.3, 0.2, 0.2])
+        m = gm.matrix_array
+
+        settlement = gm.total_goals_settlement(2.0)
+
+        assert math.isclose(settlement.push, m[0, 2] + m[1, 1] + m[2, 0], rel_tol=1e-12)
+        assert math.isclose(settlement.half_win, 0.0, abs_tol=1e-12)
+        assert math.isclose(settlement.half_loss, 0.0, abs_tol=1e-12)
+
+    def test_total_goals_settlement_upper_whole_line(self):
+        """For 2.75 the whole line is the upper split (3.0), not the lower one."""
+        gm = GoalMatrix([0.3, 0.3, 0.2, 0.2], [0.3, 0.3, 0.2, 0.2])
+        totals = gm.total_goals_probs()
+
+        settlement = gm.total_goals_settlement(2.75)
+
+        assert math.isclose(settlement.win, float(np.sum(totals[:3])), rel_tol=1e-12)
+        assert math.isclose(settlement.half_win, 0.0, abs_tol=1e-12)
+        assert math.isclose(settlement.push, 0.0, abs_tol=1e-12)
+        assert math.isclose(settlement.half_loss, totals[3], rel_tol=1e-12)
+        assert math.isclose(settlement.loss, float(np.sum(totals[4:])), rel_tol=1e-12)
+        assert math.isclose(gm.push_probability(2.75), 0.5 * totals[3], rel_tol=1e-12)
+        assert math.isclose(
+            gm.over_probability(2.75),
+            float(np.sum(totals[4:])) + 0.5 * totals[3],
+            rel_tol=1e-12,
+        )
+
+    def test_generic_markets_use_the_joint_matrix(self):
+        """Correlated scorelines must not be reduced to the input marginals."""
+        correlation = np.array([[1.0, 9.0], [1.0, 1.0]])
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5], correlation_matrix=correlation)
+        totals = gm.total_goals_probs()
+
+        assert np.allclose(totals, [1 / 12, 10 / 12, 1 / 12])
+        assert math.isclose(gm.under_probability(1.5), float(np.sum(totals[:2])))
+        assert math.isclose(gm.under_probability(1.25), totals[0] + 0.5 * totals[1])
+        settlement = gm.asian_handicap_settlement(0.25)
+        assert math.isclose(settlement.win, 1 / 12)
+        assert math.isclose(settlement.half_win, 2 / 12)
+        assert math.isclose(settlement.loss, 9 / 12)
+
+    def test_line_must_be_a_multiple_of_quarter(self):
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5])
+
+        with pytest.raises(ValueError, match="multiple of 0.25"):
+            gm.under_probability(2.1)
+
+    def test_line_must_be_finite(self):
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5])
+
+        with pytest.raises(ValueError, match="line must be finite"):
+            gm.under_probability(np.inf)
+
+    def test_line_must_be_non_negative(self):
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5])
+
+        with pytest.raises(ValueError, match="total-goals line must be non-negative"):
+            gm.under_probability(-0.5)
+
+    def test_line_must_be_supported_by_the_matrix(self):
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5])
+
+        with pytest.raises(ValueError, match="supports up to 2"):
+            gm.under_probability(2.5)
+
+    def test_line_within_tolerance_of_an_integer_is_snapped(self):
+        """A line a rounding error above the boundary uses the boundary line."""
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5])
+
+        assert math.isclose(
+            gm.under_probability(2.0 + 1e-10),
+            gm.under_probability(2.0),
+            rel_tol=1e-12,
+        )
+
+    def test_line_overflow_raises_value_error(self):
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5])
+
+        with pytest.raises(ValueError, match="line is too large"):
+            gm.under_probability(1e308)
+
+    def test_one_by_one_matrix_zero_line(self):
+        gm = GoalMatrix([1.0], [1.0])
+
+        assert math.isclose(gm.under_probability(0.0), 0.0, abs_tol=1e-12)
+        assert math.isclose(gm.push_probability(0.0), 1.0, rel_tol=1e-12)
+        assert math.isclose(gm.over_probability(0.0), 0.0, abs_tol=1e-12)
+        with pytest.raises(ValueError, match="supports up to 0"):
+            gm.under_probability(0.25)
+
+
+class TestAsianHandicapSettlement:
+    """Tests for the stake-aware Asian handicap API."""
+
+    def test_whole_and_half_lines_match_result_probabilities(self):
+        gm = GoalMatrix([0.3, 0.3, 0.2, 0.2], [0.3, 0.3, 0.2, 0.2])
+
+        for handicap in (-1.5, -0.5, 0.0, 0.5, 1.5):
+            result = gm.asian_handicap_results(handicap)
+            settlement = gm.asian_handicap_settlement(handicap)
+
+            assert math.isclose(settlement.win, result.proba_home, rel_tol=1e-12)
+            assert math.isclose(settlement.push, result.proba_draw, rel_tol=1e-12)
+            assert math.isclose(settlement.loss, result.proba_away, rel_tol=1e-12)
+            assert math.isclose(settlement.half_win, 0.0, abs_tol=1e-12)
+            assert math.isclose(settlement.half_loss, 0.0, abs_tol=1e-12)
+
+    def test_quarter_line_half_win(self):
+        """A draw on +0.25 is half a win and half a push."""
+        gm = GoalMatrix([0.6, 0.4], [0.6, 0.4])
+
+        settlement = gm.asian_handicap_settlement(0.25)
+
+        assert math.isclose(settlement.win, 0.24, rel_tol=1e-12)
+        assert math.isclose(settlement.half_win, 0.36 + 0.16, rel_tol=1e-12)
+        assert math.isclose(settlement.push, 0.0, abs_tol=1e-12)
+        assert math.isclose(settlement.half_loss, 0.0, abs_tol=1e-12)
+        assert math.isclose(settlement.loss, 0.24, rel_tol=1e-12)
+
+    def test_quarter_line_half_loss(self):
+        """Losing by one on +0.75 is half a loss and half a push."""
+        gm = GoalMatrix([0.6, 0.4], [0.6, 0.4])
+
+        settlement = gm.asian_handicap_settlement(0.75)
+
+        assert math.isclose(settlement.win, 0.36 + 0.24 + 0.16, rel_tol=1e-12)
+        assert math.isclose(settlement.half_win, 0.0, abs_tol=1e-12)
+        assert math.isclose(settlement.push, 0.0, abs_tol=1e-12)
+        assert math.isclose(settlement.half_loss, 0.24, rel_tol=1e-12)
+        assert math.isclose(settlement.loss, 0.0, abs_tol=1e-12)
+
+    def test_quarter_line_full_loss_on_two_goal_margin(self):
+        """Away by two goals is a full loss on +0.75, not a half loss."""
+        gm = GoalMatrix([0.1, 0.2, 0.7], [0.1, 0.2, 0.7])
+        m = gm.matrix_array
+        expected_loss = m[0, 2]
+        expected_half_loss = m[0, 1] + m[1, 2]
+
+        settlement = gm.asian_handicap_settlement(0.75)
+
+        assert math.isclose(settlement.loss, expected_loss, rel_tol=1e-12)
+        assert math.isclose(settlement.half_loss, expected_half_loss, rel_tol=1e-12)
+        assert math.isclose(
+            settlement.win,
+            1.0 - expected_loss - expected_half_loss,
+            rel_tol=1e-12,
+        )
+
+    def test_settlement_always_sums_to_one(self):
+        gm = GoalMatrix([0.3, 0.3, 0.2, 0.2], [0.3, 0.3, 0.2, 0.2])
+
+        for handicap in (-1.75, -1.5, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.5):
+            settlement = gm.asian_handicap_settlement(handicap)
+            total = (
+                settlement.win
+                + settlement.half_win
+                + settlement.push
+                + settlement.half_loss
+                + settlement.loss
+            )
+            assert math.isclose(total, 1.0, rel_tol=1e-12), handicap
+
+    def test_handicap_must_be_a_multiple_of_quarter(self):
+        gm = GoalMatrix([0.5, 0.5], [0.5, 0.5])
+
+        with pytest.raises(ValueError, match="multiple of 0.25"):
+            gm.asian_handicap_settlement(0.1)
+
+    def test_reversed_swaps_the_sides(self):
+        settlement = LineSettlementProbabilities(
+            win=0.1, half_win=0.2, push=0.3, half_loss=0.25, loss=0.15
+        )
+
+        reversed_settlement = settlement.reversed()
+
+        assert reversed_settlement == LineSettlementProbabilities(
+            win=0.15, half_win=0.25, push=0.3, half_loss=0.2, loss=0.1
+        )

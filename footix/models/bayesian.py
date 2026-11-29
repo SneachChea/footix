@@ -532,17 +532,11 @@ class BayesianModel:
 
         Returns:
             GoalMatrix whose 1X2/O-U probabilities are posterior predictive
-            means.
+            means and whose joint matrix preserves the score-level posterior
+            covariance.
         """
         joint = self.posterior_predictive_distribution(home_team, away_team)
-        home_mean = joint.sum(axis=1)
-        away_mean = joint.sum(axis=0)
-        outer = np.outer(home_mean, away_mean)
-        # High-goal cells can underflow to exactly 0 for very small rates;
-        # joint is 0 there too, so a ratio of 1 keeps the cell at 0 instead
-        # of producing a NaN from 0/0.
-        correlation = np.divide(joint, outer, out=np.ones_like(joint), where=outer > 0)
-        return GoalMatrix(home_mean, away_mean, correlation_matrix=correlation)
+        return GoalMatrix.from_joint(joint)
 
     def goal_expectation(self, home_team_id: int, away_team_id: int) -> tuple[float, float]:
         """Posterior predictive expected goal rates for one fixture.
