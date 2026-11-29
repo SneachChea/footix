@@ -463,7 +463,10 @@ class TestJointConstruction:
         gm = GoalMatrix.from_joint(joint)
 
         assert gm.matrix_array[1, 1] == 1e-200
-        assert gm.home_marginals[1] == pytest.approx(1e-200)
+        assert gm.home_marginals[1] == pytest.approx(1e-200, abs=0.0)
+        stored = gm.correlation_matrix
+        assert isinstance(stored, np.ndarray)
+        assert stored[1, 1] == pytest.approx(1e200)
 
     def test_from_joint_copies_its_input(self):
         """Mutating the caller's joint array must not change the matrix."""
@@ -665,7 +668,7 @@ class TestGenericTotals:
         """Mass far below float precision must not be cancelled away."""
         gm = GoalMatrix.from_joint([[1.0, 1e-18], [0.0, 0.0]])
 
-        assert gm.over_probability(0.5) == pytest.approx(1e-18)
+        assert gm.over_probability(0.5) == pytest.approx(1e-18, abs=0.0)
 
     def test_quarter_line_splits_the_stake(self):
         gm = GoalMatrix([0.3, 0.3, 0.2, 0.2], [0.3, 0.3, 0.2, 0.2])

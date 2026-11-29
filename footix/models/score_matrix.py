@@ -181,12 +181,13 @@ class GoalMatrix:
 
         home_marginals = joint_array.sum(axis=1)
         away_marginals = joint_array.sum(axis=0)
-        outer = np.outer(home_marginals, away_marginals)
-        # Where a marginal is zero the corresponding joint cells are zero too,
-        # so a ratio of 1 keeps them at zero instead of producing a NaN.
-        correlation = np.divide(
-            joint_array, outer, out=np.ones_like(joint_array), where=outer > 0.0
-        )
+        # Divide by each marginal in turn: dividing by their product would
+        # underflow it for rare cells and store a false weight of 1 there.
+        # Zero marginals divide by 1 — their joint cells are zero anyway.
+        safe_home = np.where(home_marginals > 0.0, home_marginals, 1.0)
+        safe_away = np.where(away_marginals > 0.0, away_marginals, 1.0)
+        with np.errstate(over="ignore"):  # only reachable with subnormal marginals
+            correlation = joint_array / safe_home[:, None] / safe_away[None, :]
 
         # shortcut: store the joint directly, rebuilding it from the marginals
         # would flush rare cells whose marginal product underflows to zero
