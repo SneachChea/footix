@@ -3,14 +3,17 @@ import numpy as np
 from footix.strategy.bets import Bet
 
 
-def fractional_kelly(
+def kelly_strategy(
     list_bets: list[Bet],
     bankroll: float,
     fraction_kelly: float = 0.25,
     max_fraction: float = 0.30,
     min_stake: float = 1.0,
 ) -> list[Bet]:
-    """Apply a fractional Kelly stake and enforce one bankroll cap.
+    """Compute Kelly stakes with a configurable fraction and one bankroll cap.
+
+    With ``fraction_kelly=1`` this is the full (classic) Kelly stake, still
+    subject to the caps; lower fractions scale it down.
 
     Each bet receives ``fraction_kelly`` times its full Kelly fraction
     ``max(edge_mean / (odds - 1.0), 0)``, capped at ``max_fraction *

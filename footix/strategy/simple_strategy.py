@@ -1,3 +1,5 @@
+import math
+
 from footix.strategy.bets import Bet
 
 
@@ -21,9 +23,15 @@ def flat_staking(list_bets: list[Bet], bankroll: float, fraction_bankroll: float
         each bet.
 
     Raises:
-        ValueError: If the total required stake exceeds the available bankroll.
+        ValueError: If the total required stake exceeds the available bankroll,
+            or if ``bankroll`` or ``fraction_bankroll`` is not a finite,
+            non-negative number.
 
     """
+    if not math.isfinite(bankroll) or bankroll < 0:
+        raise ValueError("bankroll must be finite and non-negative")
+    if not math.isfinite(fraction_bankroll) or fraction_bankroll < 0:
+        raise ValueError("fraction_bankroll must be finite and non-negative")
     if fraction_bankroll * len(list_bets) > 1.0:
         raise ValueError("Too many bets for the stake")
 

@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from footix.strategy.bets import Bet
-from footix.strategy.kelly_strategies import fractional_kelly
+from footix.strategy.kelly_strategies import kelly_strategy
 from footix.strategy.portfolio_management import PortfolioScenarios, optimise_portfolio
 
 
@@ -93,9 +93,9 @@ def test_torch_portfolio_deterministic_given_scenarios() -> None:
     assert run() == run()
 
 
-def test_fractional_kelly_respects_total_cap() -> None:
+def test_kelly_strategy_respects_total_cap() -> None:
     bets = [Bet("m1", "H", 2.0, 0.60), Bet("m2", "H", 2.0, 0.60)]
-    result = fractional_kelly(bets, bankroll=100.0, fraction_kelly=0.25, max_fraction=0.30)
+    result = kelly_strategy(bets, bankroll=100.0, fraction_kelly=0.25, max_fraction=0.30)
 
     assert sum(bet.stake for bet in result) <= 30.0
     assert all(bet.stake > 0 for bet in result)
