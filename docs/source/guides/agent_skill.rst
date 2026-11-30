@@ -23,10 +23,14 @@ The examples the skill teaches are the same code paths as the
 :doc:`tutorials <../tutorials/index>` and the
 :doc:`data contracts <data_sources>` described in this documentation.
 
-Install it into your own project — agents discover skills in
-``.agents/skills/``:
+Install it into your own project — most agents discover skills in
+``.agents/skills/`` (Claude Code's documented project path is
+``.claude/skills/``):
 
 .. code-block:: bash
 
-   mkdir -p /path/to/your-project/.agents/skills
-   cp -r .agents/skills/footix/ /path/to/your-project/.agents/skills/footix/
+   mkdir -p /path/to/your-project/.agents/skills/footix
+   cp -r .agents/skills/footix/. /path/to/your-project/.agents/skills/footix/
+
+The ``/.`` source form makes the command idempotent: re-running it refreshes
+the files in place instead of nesting a second copy.

@@ -16,11 +16,15 @@ from footix.data_io.footballdata import ScrapFootballData
 
 dataset = ScrapFootballData(
     competition="FRA Ligue 1",
-    season="2024-2025",        # "2024-2025", "2024/2025" or "2025" all work
+    season="2024-2025",        # "2024/2025" or the compact "2425" also work;
+                               # a bare year like "2025" raises ValueError
     path="./data",             # CSV cached as "{competition}_{processed_season}.csv",
                                # e.g. "FRA Ligue 1_2425.csv"
     force_reload=False,        # True re-downloads even if the file exists
-    mapping_teams=None,        # optional dict to normalize team names at scrape time
+    mapping_teams=None,        # applied only at download time on the RAW site
+                               # columns: a non-None value breaks a fresh
+                               # download (KeyError) and cached loads skip it.
+                               # Normalize names AFTER loading instead.
 ).get_fixtures()
 ```
 
@@ -75,7 +79,10 @@ fixtures_api = ScrapAPIFootballCom(
 ## TeamNameResolver — calendar names to training names
 
 Fixture calendars and historical datasets disagree on team names
-(`"Paris Saint Germain"` vs `"PSG"`). Resolve before predicting:
+(`"Paris Saint Germain"` vs `"PSG"`). Resolve before predicting. Below,
+`train` is the quickstart's training frame and `fixtures` is any calendar
+frame with `home_team`/`away_team` columns (e.g. the
+`fixtures_org.get_fixtures()` output above):
 
 ```python
 from pathlib import Path
@@ -105,7 +112,8 @@ for column in ("home_team", "away_team"):
   auto-accept → `WRatio >= 70` interactive confirm (or
   `UnresolvedTeamNameError` when `interactive=False`).
 - Confirmed mappings persist into `<mapping_dir>/<league>.yaml`, so the next
-  run resolves silently — commit those YAML updates.
+  run resolves silently. Put updated mapping files under version control
+  only with the user's approval.
 - Mapping YAMLs live in the footix repository under
   `data/team_name_mappings/` (`ligue_1`, `ligue_2`, `bundesliga_1`). They are
   **not shipped inside the pyfootix wheel**: when working in a project that

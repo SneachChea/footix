@@ -29,8 +29,8 @@ print(footix.__version__)   # confirm the install
 ## Ground rules — read before writing any code
 
 1. **Causal training only.** Sort by `date`, train strictly on past matches,
-   predict the future. Never shuffle or let the training set overlap the
-   prediction date.
+   and evaluate only on fixtures that fall after the training cutoff. Never
+   shuffle, never let the training set overlap the evaluation date.
 2. **Competition keys, not provider slugs.** Use `"FRA Ligue 1"`,
    `"ENG Premier League"`, `"DEU Bundesliga 1"`, ... The source of truth is
    `footix.data_io.utils_scrapper.MAPPING_COMPETITIONS`.
@@ -55,7 +55,8 @@ from footix.models.basic_poisson import PoissonModel
 
 dataset = ScrapFootballData(
     competition="FRA Ligue 1",   # key from MAPPING_COMPETITIONS
-    season="2024-2025",           # "2024-2025", "2024/2025" or "2025" all work
+    season="2024-2025",           # "2024/2025" and the compact "2425" also work;
+                                   # a bare year like "2025" raises ValueError
     path="./data",                # CSV cached here; force_reload=True re-downloads
 ).get_fixtures()
 
@@ -66,7 +67,7 @@ train = dataset.iloc[:-9]        # hold out the last matchday
 model = PoissonModel(n_teams=18, n_goals=20)
 model.fit(X_train=train)         # needs home_team, away_team, fthg, ftag
 
-gm = model.predict(home_team="St Etienne", away_team="Monaco")
+gm = model.predict(home_team="Lens", away_team="Monaco")  # a held-out fixture
 probas = gm.return_probas()      # ProbaResult: proba_home / proba_draw / proba_away
 ```
 
@@ -90,8 +91,8 @@ gm.visualize()                         # matplotlib figure of the joint matrix
 from footix.metrics import incertity, rps, zscore
 
 row = dataset.loc[
-    (dataset["home_team"] == "St Etienne") & (dataset["away_team"] == "Monaco")
-].iloc[-1]  # the actual result of the fixture predicted above
+    (dataset["home_team"] == "Lens") & (dataset["away_team"] == "Monaco")
+].iloc[-1]  # held-out fixture: 2025-05-17, after the training cutoff
 outcome_idx = {"H": 0, "D": 1, "A": 2}[row["ftr"]]
 observed_rps = rps(probas=probas, outcome_idx=outcome_idx)      # lower is better
 surprise = incertity(probas=probas, outcome_idx=outcome_idx)    # 0 = confident hit
@@ -107,7 +108,7 @@ from footix.strategy.bets import OddsInput
 from footix.strategy.kelly_strategies import kelly_strategy
 from footix.strategy.select_bets import simple_select_bets
 
-odds_input = [OddsInput(home_team="St Etienne", away_team="Monaco", odds=[2.10, 3.40, 3.20])]
+odds_input = [OddsInput(home_team="Lens", away_team="Monaco", odds=[2.10, 3.40, 3.20])]
 probas_matrix = np.array([[probas.proba_home, probas.proba_draw, probas.proba_away]])
 
 bets = simple_select_bets(odds_input, probas_matrix, edge_floor=0.05)  # edge = p*odds - 1
@@ -135,9 +136,12 @@ gm = GoalMatrix(
 ```python
 from footix.data_io.prediction_export import export_prediction_records_from_model
 
+# bayesian_model: any fitted BayesianModel. PoissonModel has no get_samples()
+# and cannot be exported. references/prediction-export.md carries the complete
+# runnable example (fit + export + error handling).
 records, errors = export_prediction_records_from_model(
-    model=model,                       # needs predict() AND get_samples() -> BayesianModel
-    fixtures=fixtures,                 # [{"home_team": ..., "away_team": ..., "kickoff": ...}, ...]
+    model=bayesian_model,
+    fixtures=[{"home_team": "Lens", "away_team": "Monaco", "kickoff": "2026-01-15T20:45:00+01:00"}],
     payload_metadata={"league": "FRA Ligue 1"},
 )
 ```

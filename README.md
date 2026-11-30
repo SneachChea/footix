@@ -72,11 +72,12 @@ skill-compatible coding agents (Claude Code, Cursor, GitHub Copilot, OpenCode,
 pitfalls (causal splits, competition keys, team-name resolution) and the full
 public API, with detailed references per domain.
 
-Copy it into your project — agents discover skills in `.agents/skills/`:
+Copy it into your project — most agents discover skills in `.agents/skills/`
+(Claude Code's documented project path is `.claude/skills/`):
 
 ```bash
-mkdir -p /path/to/your-project/.agents/skills
-cp -r .agents/skills/footix/ /path/to/your-project/.agents/skills/footix/
+mkdir -p /path/to/your-project/.agents/skills/footix
+cp -r .agents/skills/footix/. /path/to/your-project/.agents/skills/footix/
 ```
 
 ## 📝 License

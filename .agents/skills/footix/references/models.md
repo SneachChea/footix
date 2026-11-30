@@ -3,9 +3,20 @@
 Every model follows the same discipline: fit on a date-sorted DataFrame of
 past matches, predict one fixture at a time.
 
-Training DataFrames use the football-data.co.uk conventions:
-`home_team`, `away_team`, `fthg` (home goals), `ftag` (away goals), and for
-evaluation `ftr` (`"H"` / `"D"` / `"A"`). Sort by `date` before fitting.
+Examples below continue the quickstart from `SKILL.md`: `dataset` is the
+loaded, date-sorted DataFrame and `train = dataset.iloc[:-9]`.
+
+Required training columns per model (the fit decorators enforce them):
+
+| Model | Required columns |
+|-------|------------------|
+| `PoissonModel` | `home_team`, `away_team`, `fthg`, `ftag`, `ftr` |
+| `BayesianModel` | `home_team`, `away_team`, `fthg`, `ftag` |
+| `EloDavidson` (via `EloDataReader`) | `date`, `home_team`, `away_team`, `fthg`, `ftag`, `ftr` |
+
+`ftr` (`"H"` / `"D"` / `"A"`) is the realized outcome: Elo updates its ratings
+on it, and `PoissonModel.fit` requires the column even though its likelihood
+only uses the goals.
 
 ## PoissonModel — fast maximum-likelihood baseline
 
@@ -13,8 +24,8 @@ evaluation `ftr` (`"H"` / `"D"` / `"A"`). Sort by `date` before fitting.
 from footix.models.basic_poisson import PoissonModel
 
 model = PoissonModel(n_teams=18, n_goals=20)
-model.fit(X_train=train)                # home_team, away_team, fthg, ftag required
-gm = model.predict(home_team="St Etienne", away_team="Monaco")  # -> GoalMatrix
+model.fit(X_train=train)                # ftr is required too -- see the table above
+gm = model.predict(home_team="Lens", away_team="Monaco")  # -> GoalMatrix
 ```
 
 - `n_goals` keeps scorelines 0..n_goals-1 and renormalizes the matrix; larger
@@ -74,7 +85,7 @@ model = EloDavidson(
     agnostic_probs=(0.45, 0.25, 0.30),  # league-average H/D/A that centers the model
 )
 model.fit(X_train=train)            # DataFrame or EloDataReader; MUST be date-sorted
-probas = model.predict(home_team="St Etienne", away_team="Monaco")  # -> ProbaResult
+probas = model.predict(home_team="Lens", away_team="Monaco")  # -> ProbaResult
 ```
 
 - Ratings live in `model.championnat: dict[str, EloTeam]`; `print(model)`
@@ -91,14 +102,19 @@ import numpy as np
 
 from footix.models.calibration import OutcomeCalibrator
 
+rng = np.random.default_rng(0)
+past_probs = rng.dirichlet([2, 2, 2], size=120)  # past OUT-OF-SAMPLE forecasts, (n, 3)
+past_outcomes = rng.integers(0, 3, size=120)     # realized outcomes, H=0/D=1/A=2
+
 calibrator = OutcomeCalibrator(warmup=50, reg=1e-2)
-calibrator.accumulate(probas=past_raw_probas, outcomes=past_outcome_idx)  # (n, 3) and (n,)
-calibrator.fit()                                   # no-op before `warmup` observations
-calibrated = calibrator.apply(probas)             # same shape as input
+calibrator.accumulate(probs=past_probs, outcomes=past_outcomes)
+calibrator.fit()                                  # no-op before `warmup` observations
+calibrated = calibrator.apply(past_probs[-1])     # (3,) or (..., 3), same shape back
 ```
 
 - `tau=1.0`, `bias=0` is the identity: an unfitted calibrator changes nothing.
-- Only accumulate **past** batches — same causality rule as model fitting.
+- The accumulated forecasts must themselves be **out-of-sample** —
+  calibrating on in-sample forecasts calibrates the leak, not the model.
 
 ## GoalMatrix — every market off one score matrix
 
@@ -126,8 +142,9 @@ Markets:
 | `visualize(n_goals=5)` | matplotlib `Figure` |
 | `.joint`, `.home_marginals`, `.away_marginals` | raw arrays |
 
-Lines must be non-negative multiples of 0.25 and representable by the matrix
-size (a 20x20 matrix supports totals up to 38).
+Total-goals lines must be non-negative multiples of 0.25; handicap lines may
+be negative (the quickstart uses -1.5 and -0.25). Both must be representable
+by the matrix size (a 20x20 matrix supports totals up to 38).
 
 `LineSettlementProbabilities` fields: `win`, `half_win`, `push`, `half_loss`,
 `loss` — mutually exclusive, sum to 1. Whole and half lines only use
