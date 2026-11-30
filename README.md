@@ -75,6 +75,7 @@ public API, with detailed references per domain.
 Copy it into your project — agents discover skills in `.agents/skills/`:
 
 ```bash
+mkdir -p /path/to/your-project/.agents/skills
 cp -r .agents/skills/footix/ /path/to/your-project/.agents/skills/footix/
 ```
 

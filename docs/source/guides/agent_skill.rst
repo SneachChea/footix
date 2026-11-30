@@ -28,4 +28,5 @@ Install it into your own project — agents discover skills in
 
 .. code-block:: bash
 
+   mkdir -p /path/to/your-project/.agents/skills
    cp -r .agents/skills/footix/ /path/to/your-project/.agents/skills/footix/

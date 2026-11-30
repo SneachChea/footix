@@ -45,6 +45,8 @@ when the requested data is absent.
 ## Upcoming fixtures (network + credentials)
 
 ```python
+import os
+
 from footix.data_io.apifootball_com import ScrapAPIFootballCom
 from footix.data_io.football_data_org import ScrapFootballDataOrg
 
@@ -85,11 +87,13 @@ resolver = TeamNameResolver(
     mapping_dir=Path("team_name_mappings"),   # directory with "<league>.yaml" files
     interactive=False,          # automation: raise instead of prompting
 )
+calendar_names = fixtures["home_team"].tolist() + fixtures["away_team"].tolist()
 mapping = resolver.resolve(
-    calendar_names=fixtures["home_team"].tolist(),
-    training_names=train["home_team"].unique().tolist(),
+    calendar_names=calendar_names,
+    training_names=sorted(set(train["home_team"]) | set(train["away_team"])),
 )   # -> dict calendar name -> training name
-fixtures["home_team"] = fixtures["home_team"].map(mapping)
+for column in ("home_team", "away_team"):
+    fixtures[column] = fixtures[column].map(mapping)
 ```
 
 - `mapping_dir` must be a `pathlib.Path` — a plain string raises `TypeError`.

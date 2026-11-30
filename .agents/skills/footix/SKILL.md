@@ -89,6 +89,9 @@ gm.visualize()                         # matplotlib figure of the joint matrix
 ```python
 from footix.metrics import incertity, rps, zscore
 
+row = dataset.loc[
+    (dataset["home_team"] == "St Etienne") & (dataset["away_team"] == "Monaco")
+].iloc[-1]  # the actual result of the fixture predicted above
 outcome_idx = {"H": 0, "D": 1, "A": 2}[row["ftr"]]
 observed_rps = rps(probas=probas, outcome_idx=outcome_idx)      # lower is better
 surprise = incertity(probas=probas, outcome_idx=outcome_idx)    # 0 = confident hit
