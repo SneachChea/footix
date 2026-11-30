@@ -29,23 +29,11 @@ Supports Python 3.12 through 3.14. The package is published as `pyfootix` and im
 
 ## 🚀 Installation
 
-### CPU (default)
-
 ```bash
-# uv (recommended) — CPU torch resolved automatically
+# uv (recommended)
 uv add pyfootix
 
-# pip — pass the PyTorch CPU index to avoid CUDA packages
-pip install pyfootix --extra-index-url https://download.pytorch.org/whl/cpu
-```
-
-### GPU (Linux with CUDA)
-
-```bash
-# uv — override torch to use PyPI (includes CUDA on Linux)
-uv add pyfootix --no-sources
-
-# pip — standard PyPI install includes CUDA on Linux
+# pip
 pip install pyfootix
 ```
 

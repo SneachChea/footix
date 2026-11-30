@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import itertools
+import re
+import warnings
 from collections import defaultdict
 from dataclasses import dataclass
 
 import numpy as np
-import torch
-from torch import Tensor
-from tqdm.auto import tqdm
+from scipy.optimize import Bounds, minimize
 
 from footix.strategy.bets import Bet
 
@@ -30,15 +30,6 @@ class PortfolioScenarios:
     bet_keys: tuple[tuple[str, str], ...]
 
 
-# Selections that cannot win together on the same match: within each family,
-# one realized match outcome lets at most one member win. Selections outside
-# these families may legitimately co-win with anything.
-_EXCLUSIVE_SELECTION_FAMILIES: tuple[frozenset[str], ...] = (
-    frozenset({"H", "D", "A"}),
-    frozenset({"U2.5", "O2.5"}),
-)
-
-
 def optimise_portfolio(
     list_bets: list[Bet],
     bankroll: float,
@@ -49,7 +40,7 @@ def optimise_portfolio(
     verbose: bool = False,
     device: str = "cpu",
 ) -> list[Bet]:
-    """Optimizes bet stakes using scenario Kelly with gradient descent.
+    """Optimizes bet stakes by maximizing expected log-growth over scenarios.
 
     Maximizes the expected log-growth of the bankroll over joint P&L
     scenarios:
@@ -61,15 +52,19 @@ def optimise_portfolio(
     the discrete, asymmetric payoff structure (``odds - 1`` or ``-1``) and
     the joint dependence across bets, so no normality assumption is needed.
 
-    The total exposure is parameterized as ``max_fraction * sigmoid(a)`` so
-    the optimiser can choose to keep cash, and the per-bet weights are a
-    softmax so each stake is non-negative.
+    ``G`` is concave and the feasible set (``f >= 0``, ``sum(f) <=
+    max_fraction``) is convex, so SciPy's SLSQP finds the global optimum:
+    the solution may keep cash or stake nothing at all.
 
-    Each scenario must be realizable by one outcome per selection family:
+    Each scenario must be realizable by one outcome per checked family:
     within the match-result family (``H``/``D``/``A``) or one totals line
-    (``U2.5``/``O2.5``), two different selections never win in the same row.
-    Selections from different families may win together (a 3-0 home win pays
-    both ``H`` and ``O2.5``).
+    (``U<line>``/``O<line>``, whatever the line value), two different
+    selections never win in the same row. Selections from different
+    families may win together (a 3-0 home win pays both ``H`` and
+    ``O2.5``). Other market vocabularies (double chance, BTTS, Asian
+    handicaps) are not checked: the caller guarantees realizable rows.
+    A solver that exits before convergence emits a ``RuntimeWarning``
+    and returns the feasible stakes found so far.
 
     Args:
         list_bets (list[Bet]): List of bets to optimize.
@@ -79,12 +74,14 @@ def optimise_portfolio(
         max_fraction (float, optional): Maximum fraction of bankroll to stake.
             Must be strictly below 1 so the simulated bankroll stays positive.
             Defaults to 0.30.
-        lr (float, optional): Learning rate for Adam optimizer. Defaults to 5e-2.
-        iters (int, optional): Number of optimization iterations. Defaults to 5_000.
+        lr (float, optional): Deprecated and ignored; the optimiser no
+            longer runs gradient descent. Kept for backward compatibility.
+            Defaults to 5e-2.
+        iters (int, optional): Maximum SLSQP iterations. Defaults to 5_000.
         verbose (bool, optional): Whether to print diagnostic information.
             Defaults to False.
-        device (str, optional): PyTorch device to use ('cpu' or 'cuda').
-            Defaults to "cpu".
+        device (str, optional): Deprecated; only "cpu" is supported since
+            PyTorch was removed. Defaults to "cpu".
 
     Returns:
         list[Bet]: Input bets with optimized stakes set in their stake attribute.
@@ -92,7 +89,7 @@ def optimise_portfolio(
     Raises:
         ValueError: If inputs are invalid or the scenarios are not aligned
             with the bets.
-        RuntimeError: If the optimization produces a non-finite loss.
+        RuntimeError: If the optimization produces a non-finite solution.
 
     """
     if not list_bets:
@@ -103,6 +100,14 @@ def optimise_portfolio(
         raise ValueError("max_fraction must be in (0, 1)")
     if lr <= 0 or iters <= 0:
         raise ValueError("lr and iters must be positive")
+    if device != "cpu":
+        raise ValueError("device is no longer supported: pyfootix dropped PyTorch")
+    if lr != 5e-2:
+        warnings.warn(
+            "lr is deprecated and ignored: stakes are optimised with scipy SLSQP",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
     if scenarios.returns.ndim != 2:
         raise ValueError("scenario returns must be a 2D array")
@@ -117,18 +122,27 @@ def optimise_portfolio(
     if not np.all(np.isfinite(scenarios.returns)):
         raise ValueError("scenario returns must be finite")
 
-    # One realized outcome per selection family per match: within a family,
-    # two different selections never win in the same row. Selections from
-    # different families can win together — a 3-0 home win pays both "H"
-    # and "O2.5".
+    # One realized outcome per checked family per match: within the 1X2
+    # family or one totals line, two selections never win in the same row.
+    # Totals families are derived from the labels so any U<line>/O<line>
+    # pair is covered; other market vocabularies are the caller's job.
     match_markets: dict[str, dict[str, list[int]]] = defaultdict(dict)
     for column, (match_id, market) in enumerate(scenarios.bet_keys):
         match_markets[match_id].setdefault(market, []).append(column)
     for match_id, market_columns in match_markets.items():
-        for family in _EXCLUSIVE_SELECTION_FAMILIES:
-            members = {market: cols for market, cols in market_columns.items() if market in family}
-            if len(members) < 2:
-                continue
+        families: list[dict[str, list[int]]] = []
+        match_result = {
+            market: cols for market, cols in market_columns.items() if market in ("H", "D", "A")
+        }
+        if len(match_result) >= 2:
+            families.append(match_result)
+        totals_lines: dict[str, dict[str, list[int]]] = defaultdict(dict)
+        for market, cols in market_columns.items():
+            line = re.fullmatch(r"[UO](\d+(?:\.\d+)?)", market)
+            if line:
+                totals_lines[line.group(1)].setdefault(market, []).extend(cols)
+        families.extend(members for members in totals_lines.values() if len(members) >= 2)
+        for members in families:
             win_masks = {
                 market: (scenarios.returns[:, cols] > 0).any(axis=1)
                 for market, cols in members.items()
@@ -143,35 +157,52 @@ def optimise_portfolio(
                         f"both win in the same scenario"
                     )
 
-    returns_t: Tensor = torch.tensor(scenarios.returns, device=device, dtype=torch.float64)
+    returns = np.asarray(scenarios.returns, dtype=float)
     stake_cap = bankroll * max_fraction
 
-    exposure_raw = torch.zeros(1, device=device, requires_grad=True, dtype=torch.float64)
-    weight_raw = torch.zeros(n_bets, device=device, requires_grad=True, dtype=torch.float64)
-    opt = torch.optim.Adam([exposure_raw, weight_raw], lr=lr)
+    def objective(fractions: np.ndarray) -> tuple[float, np.ndarray]:
+        """Negative expected log-growth and its gradient for SLSQP."""
+        # Feasibility keeps 1 + R @ f > 0; errstate only silences transient
+        # SLSQP line-search points that leave the feasible set.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            portfolio_returns = returns @ fractions
+            growth = float(np.mean(np.log1p(portfolio_returns)))
+            gradient = -(returns.T @ (1.0 / (1.0 + portfolio_returns))) / n_scenarios
+        return -growth, gradient
 
-    def fractions_from_raw() -> Tensor:
-        """Non-negative fractions whose sum stays strictly below max_fraction."""
-        exposure = max_fraction * torch.sigmoid(exposure_raw)
-        weights = torch.softmax(weight_raw, dim=0)
-        return exposure * weights
+    budget = {
+        "type": "ineq",
+        "fun": lambda fractions: max_fraction - float(fractions.sum()),
+        "jac": lambda fractions: -np.ones_like(fractions),
+    }
+    # Start at zero: always feasible, and unlike a share of a near-one cap
+    # it never sits in the log(1 - f) -> -inf region that can stop SLSQP
+    # before it finds the real optimum.
+    result = minimize(
+        objective,
+        np.zeros(n_bets),
+        jac=True,
+        method="SLSQP",
+        bounds=Bounds(np.zeros(n_bets), np.full(n_bets, np.inf)),
+        constraints=[budget],
+        options={"maxiter": iters, "ftol": 1e-9},
+    )
 
-    pbar = tqdm(range(iters), disable=not verbose)
-    for _ in pbar:
-        opt.zero_grad()
-        fractions = fractions_from_raw()
-        portfolio_returns = returns_t @ fractions
-        if torch.min(1.0 + portfolio_returns) <= 0.0:
-            raise RuntimeError("Portfolio returns leave the bankroll non-positive")
-        log_growth = torch.mean(torch.log1p(portfolio_returns))
-        loss = -log_growth
-        if not torch.isfinite(loss):
-            raise RuntimeError("Portfolio optimization produced a non-finite loss")
-        loss.backward()
-        opt.step()
+    if not result.success:
+        warnings.warn(f"SLSQP did not converge: {result.message}", RuntimeWarning, stacklevel=2)
 
-    with torch.no_grad():
-        final_fractions = fractions_from_raw().cpu().numpy()
+    final_fractions = np.asarray(result.x, dtype=float)
+    if not np.all(np.isfinite(final_fractions)):
+        raise RuntimeError("Portfolio optimization produced a non-finite solution")
+    final_fractions = np.maximum(final_fractions, 0.0)
+    portfolio_returns = returns @ final_fractions
+    if np.any(portfolio_returns <= -1.0):
+        raise RuntimeError("Portfolio returns leave the bankroll non-positive")
+    # Holding cash (f = 0) is feasible with G = 0, so the true optimum is
+    # never negative: a negative growth means the solver stopped early, and
+    # staking nothing is the Kelly answer for a negative-edge slate.
+    if float(np.mean(np.log1p(portfolio_returns))) < 0.0:
+        final_fractions = np.zeros_like(final_fractions)
 
     final_stakes = final_fractions * bankroll
     rounded = np.rint(final_stakes).astype(int)
@@ -190,9 +221,8 @@ def optimise_portfolio(
     if verbose:
         # Diagnostics on the rounded stakes actually returned.
         stake_sum = rounded.sum()
-        stake_fractions = torch.tensor(rounded, dtype=torch.float64) / bankroll
-        with torch.no_grad():
-            portfolio_returns = (returns_t @ stake_fractions).numpy()
+        stake_fractions = rounded / bankroll
+        portfolio_returns = returns @ stake_fractions
         log_returns = np.log1p(portfolio_returns)
         g_hat = float(np.mean(log_returns))
         se_g = (
