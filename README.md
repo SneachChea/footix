@@ -64,6 +64,20 @@ You can export Bayesian predictions to JSON using:
 
 See the full tutorial in [docs/source/prediction_export_tutorial.rst](docs/source/prediction_export_tutorial.rst).
 
+## 🤖 Use with AI Coding Agents
+
+This repository ships an [Agent Skill](https://agentskills.io) that teaches
+skill-compatible coding agents (Claude Code, Cursor, GitHub Copilot, OpenCode,
+...) how to use footix correctly: the train → predict → markets workflow, the
+pitfalls (causal splits, competition keys, team-name resolution) and the full
+public API, with detailed references per domain.
+
+Copy it into your project — agents discover skills in `.agents/skills/`:
+
+```bash
+cp -r .agents/skills/footix/ /path/to/your-project/.agents/skills/footix/
+```
+
 ## 📝 License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
