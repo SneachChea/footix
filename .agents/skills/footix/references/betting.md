@@ -119,8 +119,8 @@ bets = [
 # scenario: win -> odds - 1, lose -> -1. Every scenario must be realizable
 # (one outcome per match, so mutually exclusive selections never win together).
 returns_matrix = np.array([
-    [0.10, 1.50],   # both bets win
-    [0.10, -1.0],   # bet 1 wins, bet 2 loses
+    [1.10, 1.50],   # both bets win
+    [1.10, -1.0],   # bet 1 wins, bet 2 loses
     [-1.0, 1.50],   # bet 1 loses, bet 2 wins
     [-1.0, -1.0],   # both lose
 ])

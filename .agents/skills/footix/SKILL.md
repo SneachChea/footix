@@ -65,7 +65,7 @@ dataset = dataset.sort_values("date").reset_index(drop=True)
 
 train = dataset.iloc[:-9]        # hold out the last matchday
 model = PoissonModel(n_teams=18, n_goals=20)
-model.fit(X_train=train)         # needs home_team, away_team, fthg, ftag
+model.fit(X_train=train)         # needs home_team, away_team, fthg, ftag, ftr
 
 gm = model.predict(home_team="Lens", away_team="Monaco")  # a held-out fixture
 probas = gm.return_probas()      # ProbaResult: proba_home / proba_draw / proba_away

@@ -81,8 +81,8 @@ fixtures_api = ScrapAPIFootballCom(
 Fixture calendars and historical datasets disagree on team names
 (`"Paris Saint Germain"` vs `"PSG"`). Resolve before predicting. Below,
 `train` is the quickstart's training frame and `fixtures` is any calendar
-frame with `home_team`/`away_team` columns (e.g. the
-`fixtures_org.get_fixtures()` output above):
+frame with `home_team`/`away_team` columns (e.g. the `fixtures_org`
+frame built above):
 
 ```python
 from pathlib import Path
