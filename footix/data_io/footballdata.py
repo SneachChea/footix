@@ -136,12 +136,24 @@ class ScrapFootballData(Scraper):
     def sanitize_columns(self):
         """Convert DataFrame columns to snake_case."""
         self.df.columns = [utils_scrapper.to_snake_case(x) for x in self.df.columns]
+        self.df.rename(columns={"hx_g": "fthxg", "ax_g": "ftaxg"}, inplace=True)
+        for column in ("fthxg", "ftaxg"):
+            if column in self.df:
+                self.df[column] = pd.to_numeric(self.df[column], errors="coerce")
+
+    def has_xg(self) -> bool:
+        """Return whether at least one match has both home and away xG values."""
+        columns = ["fthxg", "ftaxg"]
+        return all(column in self.df for column in columns) and bool(
+            self.df[columns].notna().all(axis=1).any()
+        )
 
     def get_fixtures(self) -> pd.DataFrame:
         """Return the processed match data DataFrame.
 
         Returns:
-            pd.DataFrame: The DataFrame containing match data.
+            pd.DataFrame: Match data, including ``fthxg`` and ``ftaxg`` when supplied
+                by the source CSV.
 
         """
         return self.df
