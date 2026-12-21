@@ -3,7 +3,8 @@ name = "pyfootix"
 version = "0.5.0"
 description = "Footix is a Python package for sports betting analysis and modeling, with a focus on football (soccer)."
 authors = [{ name = "sneachchea" }]
-license = { text = "MIT" }
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.12, <3.15"
 dependencies = [

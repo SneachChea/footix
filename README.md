@@ -82,7 +82,7 @@ cp -r .agents/skills/footix/. /path/to/your-project/.agents/skills/footix/
 
 ## 📝 License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is distributed under the source-available [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
 
 ## 🤝 Contributing
 
